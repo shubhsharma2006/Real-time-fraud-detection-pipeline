@@ -1,0 +1,18 @@
+[project]
+name = "fraudshield-ai"
+version = "1.0.0"
+description = "Enterprise Hybrid Financial Fraud Detection Platform (Component 1)"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = [".", "backend/src"]
+testpaths = ["backend/tests", "ml/tests"]
+addopts = "-v --tb=short"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pyrefly]
+python-interpreter-path = ".venv/bin/python"
+search-path = ["backend/src", "."]

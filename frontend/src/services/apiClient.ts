@@ -1,0 +1,120 @@
+import type {
+  FraudRule,
+  HealthStatus,
+  HybridDetectionResponse,
+  MetricsSnapshot,
+  ModelCard,
+  ModelListResponse,
+  PaginatedTransactions,
+  RuleAuditEntry,
+  RuleCreatePayload,
+  TransactionRequestPayload,
+} from "../types/fraud";
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
+
+export interface AuthSession {
+  access_token: string;
+  username: string;
+  role: "admin" | "analyst" | "viewer";
+}
+
+let onUnauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(fn: (() => void) | null) {
+  onUnauthorizedHandler = fn;
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options.headers as Record<string, string> | undefined),
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (res.status === 401 && onUnauthorizedHandler) {
+    onUnauthorizedHandler();
+  }
+
+  if (!res.ok) {
+    let message = `HTTP ${res.status}`;
+    try {
+      const errBody = (await res.json()) as { detail?: string; message?: string };
+      message = errBody.message ?? errBody.detail ?? message;
+    } catch {
+      // ignore non-JSON body
+    }
+    throw new Error(message);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return (await res.json()) as T;
+}
+
+export const apiClient = {
+  getHealthReady: () => request<HealthStatus>("/health/ready"),
+  getMetrics: () => request<MetricsSnapshot>("/metrics"),
+
+  login: (username: string, password: string) =>
+    request<AuthSession & { expires_in: number }>("/api/v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username, password }),
+    }),
+
+  logout: (token: string) =>
+    request<{ status: string }>("/api/v1/auth/logout", { method: "POST" }, token),
+
+  detectTransaction: (payload: TransactionRequestPayload, token: string) =>
+    request<HybridDetectionResponse>(
+      "/api/v1/detect",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listTransactions: (limit = 50, offset = 0, token: string) =>
+    request<PaginatedTransactions>(
+      `/api/v1/transactions?limit=${limit}&offset=${offset}`,
+      {},
+      token,
+    ),
+
+  listRules: (token: string) => request<FraudRule[]>("/api/v1/rules", {}, token),
+
+  createRule: (payload: RuleCreatePayload, token: string) =>
+    request<FraudRule>(
+      "/api/v1/rules",
+      { method: "POST", body: JSON.stringify(payload) },
+      token,
+    ),
+
+  updateRule: (ruleId: string, patch: Partial<FraudRule>, token: string) =>
+    request<FraudRule>(
+      `/api/v1/rules/${encodeURIComponent(ruleId)}`,
+      { method: "PATCH", body: JSON.stringify(patch) },
+      token,
+    ),
+
+  listRuleAudit: (token: string) => request<RuleAuditEntry[]>("/api/v1/rules/audit", {}, token),
+
+  listModels: (token: string) => request<ModelListResponse>("/api/v1/models", {}, token),
+  getActiveModelCard: (token: string) => request<ModelCard>("/api/v1/models/active", {}, token),
+  activateModel: (version: string, token: string) =>
+    request<{ status: string; active_version: string }>(
+      `/api/v1/models/${encodeURIComponent(version)}/activate`,
+      { method: "POST" },
+      token,
+    ),
+};

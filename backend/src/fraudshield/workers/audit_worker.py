@@ -1,0 +1,113 @@
+"""Reliable background audit worker with exponential backoff retries and Dead-Letter Queue."""
+
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from typing import Any
+
+from fraudshield.core.config import get_settings
+from fraudshield.models.base import build_engine, init_db
+from fraudshield.repositories.cache_repo import CacheRepository, RedisCacheRepository
+from fraudshield.repositories.transaction_repo import TransactionRepository
+
+logger = logging.getLogger("fraudshield.worker")
+
+
+class AuditWorker:
+    """Consumes audit events from CacheRepository and persists them idempotently."""
+
+    def __init__(
+        self,
+        cache_repo: CacheRepository,
+        transaction_repo: TransactionRepository,
+        max_retries: int = 3,
+        base_backoff_sec: float = 0.05,
+        poll_interval_sec: float = 0.1,
+    ) -> None:
+        self.cache_repo = cache_repo
+        self.transaction_repo = transaction_repo
+        self.max_retries = max_retries
+        self.base_backoff_sec = base_backoff_sec
+        self.poll_interval_sec = poll_interval_sec
+        self._stop_event = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def process_once(self, batch_size: int = 20) -> int:
+        """Process one batch of queued audit events. Returns count processed (including DLQ)."""
+        batch = self.cache_repo.read_audit_batch(count=batch_size)
+        for msg_id, payload in batch:
+            self._process_message(msg_id, payload)
+        return len(batch)
+
+    def _process_message(self, msg_id: str, payload: dict[str, Any]) -> None:
+        last_exc: Exception | None = None
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                self.transaction_repo.save_detection(payload)
+                self.cache_repo.ack_audit(msg_id)
+                return
+            except Exception as exc:
+                last_exc = exc
+                logger.warning(
+                    "Audit persistence failed (msg_id=%s, attempt=%d/%d): %s",
+                    msg_id,
+                    attempt,
+                    self.max_retries,
+                    exc,
+                )
+                if attempt < self.max_retries:
+                    time.sleep(self.base_backoff_sec * (2 ** (attempt - 1)))
+
+        # Persistent failure -> route to Dead-Letter Queue (never silently drop)
+        err_msg = str(last_exc) if last_exc else "Unknown persistence error"
+        logger.error("Moving audit event msg_id=%s to DLQ after %d retries: %s", msg_id, self.max_retries, err_msg)
+        self.cache_repo.push_dlq(msg_id, payload, err_msg)
+
+    def start(self) -> None:
+        """Start background polling thread (for local in-process mode)."""
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop_event.clear()
+        self._thread = threading.Thread(target=self._run_loop, name="audit-worker", daemon=True)
+        self._thread.start()
+
+    def stop(self, drain: bool = True) -> None:
+        """Stop background thread, optionally draining remaining queued events."""
+        self._stop_event.set()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        if drain:
+            while self.process_once() > 0:
+                pass
+
+    def _run_loop(self) -> None:
+        while not self._stop_event.is_set():
+            processed = self.process_once()
+            if processed == 0:
+                self._stop_event.wait(self.poll_interval_sec)
+
+
+def run_standalone_worker() -> None:
+    """CLI entrypoint for distributed worker container (Redis + PostgreSQL)."""
+    settings = get_settings()
+    engine = build_engine(settings)
+    session_factory = init_db(engine)
+    txn_repo = TransactionRepository(session_factory)
+    cache_repo = RedisCacheRepository(
+        redis_url=settings.REDIS_URL,
+        default_ttl=settings.IDEMPOTENCY_TTL_SECONDS,
+        default_window=settings.VELOCITY_WINDOW_SECONDS,
+    )
+    worker = AuditWorker(cache_repo=cache_repo, transaction_repo=txn_repo, base_backoff_sec=0.2)
+    logger.info("Standalone AuditWorker started (redis=%s)", settings.REDIS_URL)
+    try:
+        while True:
+            worker.process_once(batch_size=50)
+    except KeyboardInterrupt:
+        logger.info("Standalone AuditWorker stopping")
+
+
+if __name__ == "__main__":
+    run_standalone_worker()

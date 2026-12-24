@@ -1,0 +1,119 @@
+"""Application service container & FastAPI dependency providers."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from fastapi import Request
+
+from fraudshield.core.config import Settings, get_settings
+from fraudshield.models.base import build_engine, init_db
+from fraudshield.repositories.cache_repo import (
+    CacheRepository,
+    InMemoryCacheRepository,
+    RedisCacheRepository,
+)
+from fraudshield.repositories.rule_repo import RuleRepository
+from fraudshield.repositories.state_repo import SystemStateRepository
+from fraudshield.repositories.transaction_repo import TransactionRepository
+from fraudshield.repositories.user_repo import UserRepository
+from fraudshield.services.anomaly_service import AnomalyDetectionService
+from fraudshield.services.dlq_service import DLQReplayService
+from fraudshield.services.feature_service import FeatureEngineeringService
+from fraudshield.services.hybrid_service import HybridDetectionService
+from fraudshield.services.rule_service import RuleEngineService
+from fraudshield.services.supervised_service import SupervisedMLService
+from fraudshield.workers.audit_worker import AuditWorker
+
+
+@dataclass
+class ServiceContainer:
+    """Holds initialized repositories, detection services, and background worker."""
+
+    settings: Settings
+    cache_repo: CacheRepository
+    transaction_repo: TransactionRepository
+    rule_repo: RuleRepository
+    state_repo: SystemStateRepository
+    user_repo: UserRepository
+    feature_service: FeatureEngineeringService
+    supervised_service: SupervisedMLService
+    anomaly_service: AnomalyDetectionService
+    rule_service: RuleEngineService
+    hybrid_service: HybridDetectionService
+    dlq_service: DLQReplayService
+    audit_worker: AuditWorker | None = None
+
+
+def build_container(settings: Settings | None = None) -> ServiceContainer:
+    cfg = settings or get_settings()
+
+    engine = build_engine(cfg)
+    session_factory = init_db(engine)
+    txn_repo = TransactionRepository(session_factory)
+    rule_repo = RuleRepository(session_factory)
+    state_repo = SystemStateRepository(session_factory, default_model_version=cfg.ACTIVE_MODEL_VERSION)
+    user_repo = UserRepository(session_factory)
+    user_repo.seed_bootstrap_users(cfg)
+
+    if cfg.LOCAL_MODE:
+        cache_repo: CacheRepository = InMemoryCacheRepository(
+            default_ttl=cfg.IDEMPOTENCY_TTL_SECONDS,
+            default_window=cfg.VELOCITY_WINDOW_SECONDS,
+        )
+    else:
+        cache_repo = RedisCacheRepository(
+            redis_url=cfg.REDIS_URL,
+            default_ttl=cfg.IDEMPOTENCY_TTL_SECONDS,
+            default_window=cfg.VELOCITY_WINDOW_SECONDS,
+        )
+
+    feature_svc = FeatureEngineeringService(cfg.ARTIFACTS_DIR, cfg.ACTIVE_MODEL_VERSION)
+    sup_svc = SupervisedMLService(
+        cfg.ARTIFACTS_DIR,
+        cfg.ACTIVE_MODEL_VERSION,
+        verify_integrity=cfg.VERIFY_ARTIFACT_CHECKSUMS,
+    )
+    anom_svc = AnomalyDetectionService(
+        cfg.ARTIFACTS_DIR,
+        cfg.ACTIVE_MODEL_VERSION,
+        verify_integrity=cfg.VERIFY_ARTIFACT_CHECKSUMS,
+    )
+    rule_svc = RuleEngineService(rule_repo=rule_repo, state_repo=state_repo, cache_repo=cache_repo)
+    hybrid_svc = HybridDetectionService(
+        artifacts_dir=cfg.ARTIFACTS_DIR,
+        model_version=cfg.ACTIVE_MODEL_VERSION,
+        feature_service=feature_svc,
+        supervised_service=sup_svc,
+        anomaly_service=anom_svc,
+        rule_service=rule_svc,
+        cache_repo=cache_repo,
+        transaction_repo=txn_repo,
+        state_repo=state_repo,
+    )
+    dlq_svc = DLQReplayService(
+        cache_repo=cache_repo,
+        transaction_repo=txn_repo,
+        session_factory=session_factory,
+    )
+    audit_worker = AuditWorker(cache_repo=cache_repo, transaction_repo=txn_repo) if cfg.LOCAL_MODE else None
+
+    return ServiceContainer(
+        settings=cfg,
+        cache_repo=cache_repo,
+        transaction_repo=txn_repo,
+        rule_repo=rule_repo,
+        state_repo=state_repo,
+        user_repo=user_repo,
+        feature_service=feature_svc,
+        supervised_service=sup_svc,
+        anomaly_service=anom_svc,
+        rule_service=rule_svc,
+        hybrid_service=hybrid_svc,
+        dlq_service=dlq_svc,
+        audit_worker=audit_worker,
+    )
+
+
+def get_container(request: Request) -> ServiceContainer:
+    return request.app.state.container

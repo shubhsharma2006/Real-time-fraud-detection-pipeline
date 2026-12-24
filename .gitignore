@@ -1,0 +1,27 @@
+__pycache__/
+*.py[cod]
+*.pyc
+.env
+.venv/
+venv/
+*.db
+*.sqlite3
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Data & ML artifacts (keep out of Git)
+data/raw/*.csv
+data/raw/*.zip
+data/synthetic/*.csv
+artifacts/**/*.joblib
+artifacts/**/*.pkl
+models/*.pkl
+
+# Legacy & Frontend
+transaction_log.csv
+transaction_log.csv.xlsx
+.streamlit/
+frontend/node_modules/
+frontend/dist/
+desktop.ini

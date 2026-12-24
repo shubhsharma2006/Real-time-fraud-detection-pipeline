@@ -1,0 +1,144 @@
+export type Decision = "APPROVE" | "REVIEW" | "BLOCK";
+
+export interface TriggeredRuleDetail {
+  rule_id: string;
+  name: string;
+  action: "SCORE_BOOST" | "FORCE_REVIEW" | "FORCE_BLOCK" | "FORCE_APPROVE";
+  risk_contribution: number;
+  reason: string;
+}
+
+export interface PillarBreakdown {
+  supervised_score: number;
+  anomaly_score: number;
+  rule_score: number;
+  weights: Record<string, number>;
+  triggered_rules: TriggeredRuleDetail[];
+  override_applied: string | null;
+}
+
+export interface HybridDetectionResponse {
+  transaction_id: string;
+  idempotency_key: string | null;
+  idempotent_replay: boolean;
+  decision: Decision;
+  final_risk_score: number;
+  amount_usd: number;
+  currency: string;
+  account_id: string;
+  pillars: PillarBreakdown;
+  model_version: string;
+  latency_ms: number;
+  timestamp: string;
+}
+
+export interface TransactionSummary {
+  transaction_id: string;
+  timestamp: string;
+  account_id: string;
+  amount_usd: number;
+  currency: string;
+  decision: Decision;
+  final_risk_score: number;
+  supervised_score: number;
+  anomaly_score: number;
+  rule_score: number;
+  model_version: string;
+}
+
+export interface PaginatedTransactions {
+  items: TransactionSummary[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface TransactionRequestPayload {
+  idempotency_key?: string;
+  Time: number;
+  Amount: number;
+  currency: string;
+  account_id: string;
+  device_id: string;
+  payment_method: string;
+  merchant_id: string;
+  ip_address: string;
+  customer_tier: "standard" | "premium" | "enterprise";
+  [key: string]: string | number | undefined;
+}
+
+export interface FraudRule {
+  rule_id: string;
+  name: string;
+  description: string;
+  condition_type: "AMOUNT_USD_GT" | "ODD_HOUR_AND_AMOUNT_GT" | "VELOCITY_COUNT_GT" | "BLOCKLIST_ENTITY";
+  threshold: number;
+  extra_param: number | null;
+  risk_weight: number;
+  action: "SCORE_BOOST" | "FORCE_REVIEW" | "FORCE_BLOCK" | "FORCE_APPROVE";
+  allow_override: boolean;
+  priority: number;
+  enabled: boolean;
+  updated_at: string;
+}
+
+export interface RuleCreatePayload {
+  rule_id: string;
+  name: string;
+  description: string;
+  condition_type: FraudRule["condition_type"];
+  threshold: number;
+  extra_param?: number | null;
+  risk_weight: number;
+  action: FraudRule["action"];
+  allow_override: boolean;
+  priority: number;
+  enabled: boolean;
+}
+
+export interface RuleAuditEntry {
+  audit_id: string;
+  rule_id: string;
+  actor: string;
+  operation: string;
+  before_state: Record<string, unknown> | null;
+  after_state: Record<string, unknown> | null;
+  timestamp: string;
+}
+
+export interface HealthStatus {
+  status: string;
+  service: string;
+  version: string;
+  checks: Record<string, string>;
+}
+
+export interface MetricsSnapshot {
+  requests_total: number;
+  errors_total: number;
+  decisions: Record<string, number>;
+  avg_latency_ms: number;
+  max_latency_ms: number;
+}
+
+export interface ModelListResponse {
+  active_version: string;
+  versions: Array<{
+    version: string;
+    is_active: boolean;
+    trained_on: string;
+    created_at: string;
+    schema_hash: string;
+  }>;
+}
+
+export interface ModelCard {
+  model_version: string;
+  created_at: string;
+  trained_on: string;
+  schema_hash: string;
+  feature_count: number;
+  fusion_config: Record<string, number | string>;
+  checksums_sha256: Record<string, string>;
+  evaluations: Record<string, Record<string, Record<string, unknown>>>;
+}
