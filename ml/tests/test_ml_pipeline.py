@@ -7,10 +7,12 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
-from ml.data_loader import chronological_split, generate_synthetic_dataset
-from ml.evaluate import evaluate_predictions
+from ml.data_loader import chronological_split, generate_synthetic_dataset, validate_dataset
+from ml.evaluate import evaluate_predictions, evaluate_temporal_drift, recall_at_capacity
 from ml.features import FEATURE_ORDER, fit_feature_stats, transform_features
+from ml.raw_features import RAW_FEATURE_ORDER, transform_raw_payment_features
 from ml.run_pipeline import run_pipeline
 
 
@@ -74,3 +76,58 @@ def test_end_to_end_pipeline_creates_verified_artifacts(tmp_path: Path) -> None:
     assert "synthetic_scenario_metrics" in loaded_card["evaluations"]
     assert "public_baseline_metrics" not in loaded_card["evaluations"]
     assert len(card["checksums_sha256"]) == 5
+
+
+def test_validate_dataset_rejects_fractional_class_labels() -> None:
+    df = generate_synthetic_dataset(n_samples=100, seed=5)
+    df["Class"] = df["Class"].astype(float)
+    df.loc[0, "Class"] = 0.7
+    with pytest.raises(ValueError, match="only 0 and 1"):
+        validate_dataset(df)
+
+
+def test_generate_synthetic_dataset_validates_bounds() -> None:
+    with pytest.raises(ValueError, match="n_samples"):
+        generate_synthetic_dataset(n_samples=10)
+    with pytest.raises(ValueError, match="fraud_rate"):
+        generate_synthetic_dataset(n_samples=100, fraud_rate=0.8)
+
+
+def test_evaluate_and_capacity_input_validation() -> None:
+    y_true = np.array([0, 1, 0, 1])
+    y_score = np.array([0.1, 0.9, 0.2, 0.8])
+
+    with pytest.raises(ValueError, match="capacity_frac"):
+        recall_at_capacity(y_true, y_score, 0.0)
+    with pytest.raises(ValueError, match="capacity_frac"):
+        recall_at_capacity(y_true, y_score, 1.5)
+    with pytest.raises(ValueError, match="same length"):
+        evaluate_predictions(y_true, np.array([0.1, 0.9]))
+    with pytest.raises(ValueError, match="finite"):
+        evaluate_predictions(y_true, np.array([0.1, np.nan, 0.2, 0.8]))
+    with pytest.raises(ValueError, match="binary"):
+        evaluate_predictions(np.array([0, 0.7, 0, 1]), y_score)
+    with pytest.raises(ValueError, match="Thresholds"):
+        evaluate_predictions(y_true, y_score, review_threshold=0.8, block_threshold=0.5)
+
+
+def test_raw_payment_feature_contract_and_temporal_drift() -> None:
+    raw_df = transform_raw_payment_features(
+        amount=100.0,
+        currency="EUR",
+        timestamp_utc="2026-12-25T02:30:00Z",
+        acct_tx_count_5m=3,
+        payment_method="virtual_card",
+        customer_tier="premium",
+    )
+    assert list(raw_df.columns) == RAW_FEATURE_ORDER
+    assert raw_df.loc[0, "amount_usd"] == 108.0
+    assert raw_df.loc[0, "utc_hour"] == 2.0
+    assert raw_df.loc[0, "is_night_utc"] == 1.0
+
+    t_vals = np.linspace(0.0, 100.0, 30)
+    y_true = np.array([0, 0, 0, 0, 0, 0, 0, 0, 0, 1] * 3)
+    y_score = np.array([0.05, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.9] * 3)
+    windows = evaluate_temporal_drift(t_vals, y_true, y_score, n_windows=3)
+    assert len(windows) == 3
+    assert all(w["roc_auc"] == 1.0 for w in windows)

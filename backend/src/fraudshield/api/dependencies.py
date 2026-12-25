@@ -8,22 +8,28 @@ from fastapi import Request
 
 from fraudshield.core.config import Settings, get_settings
 from fraudshield.models.base import build_engine, init_db
+from fraudshield.repositories.alert_repo import AlertRepository
 from fraudshield.repositories.cache_repo import (
     CacheRepository,
     InMemoryCacheRepository,
     RedisCacheRepository,
 )
+from fraudshield.repositories.explanation_repo import ExplanationRepository
 from fraudshield.repositories.rule_repo import RuleRepository
 from fraudshield.repositories.state_repo import SystemStateRepository
 from fraudshield.repositories.transaction_repo import TransactionRepository
 from fraudshield.repositories.user_repo import UserRepository
+from fraudshield.services.alert_service import AlertingService
 from fraudshield.services.anomaly_service import AnomalyDetectionService
 from fraudshield.services.dlq_service import DLQReplayService
+from fraudshield.services.explainer_service import ExplainerService
 from fraudshield.services.feature_service import FeatureEngineeringService
 from fraudshield.services.hybrid_service import HybridDetectionService
 from fraudshield.services.rule_service import RuleEngineService
+from fraudshield.services.sse_broadcaster import SSEBroadcaster
 from fraudshield.services.supervised_service import SupervisedMLService
 from fraudshield.workers.audit_worker import AuditWorker
+from fraudshield.workers.outbox_publisher import OutboxPublisher
 
 
 @dataclass
@@ -36,12 +42,18 @@ class ServiceContainer:
     rule_repo: RuleRepository
     state_repo: SystemStateRepository
     user_repo: UserRepository
+    alert_repo: AlertRepository
+    explanation_repo: ExplanationRepository
     feature_service: FeatureEngineeringService
     supervised_service: SupervisedMLService
     anomaly_service: AnomalyDetectionService
     rule_service: RuleEngineService
+    alert_service: AlertingService
+    explainer_service: ExplainerService
     hybrid_service: HybridDetectionService
     dlq_service: DLQReplayService
+    outbox_publisher: OutboxPublisher
+    sse_broadcaster: SSEBroadcaster
     audit_worker: AuditWorker | None = None
 
 
@@ -55,6 +67,8 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
     state_repo = SystemStateRepository(session_factory, default_model_version=cfg.ACTIVE_MODEL_VERSION)
     user_repo = UserRepository(session_factory)
     user_repo.seed_bootstrap_users(cfg)
+    alert_repo = AlertRepository(session_factory)
+    explanation_repo = ExplanationRepository(session_factory)
 
     if cfg.LOCAL_MODE:
         cache_repo: CacheRepository = InMemoryCacheRepository(
@@ -80,6 +94,14 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         verify_integrity=cfg.VERIFY_ARTIFACT_CHECKSUMS,
     )
     rule_svc = RuleEngineService(rule_repo=rule_repo, state_repo=state_repo, cache_repo=cache_repo)
+    explainer_svc = ExplainerService(supervised_service=sup_svc, anomaly_service=anom_svc)
+    alert_svc = AlertingService(
+        alert_repo=alert_repo,
+        cache_repo=cache_repo,
+        cooldown_seconds=cfg.ALERT_COOLDOWN_SECONDS,
+        trusted_ips=set(cfg.TRUSTED_SHARED_IPS),
+        trusted_devices=set(cfg.TRUSTED_SHARED_DEVICES),
+    )
     hybrid_svc = HybridDetectionService(
         artifacts_dir=cfg.ARTIFACTS_DIR,
         model_version=cfg.ACTIVE_MODEL_VERSION,
@@ -90,13 +112,30 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         cache_repo=cache_repo,
         transaction_repo=txn_repo,
         state_repo=state_repo,
+        alert_service=alert_svc,
     )
     dlq_svc = DLQReplayService(
         cache_repo=cache_repo,
         transaction_repo=txn_repo,
         session_factory=session_factory,
     )
-    audit_worker = AuditWorker(cache_repo=cache_repo, transaction_repo=txn_repo) if cfg.LOCAL_MODE else None
+    outbox_pub = OutboxPublisher(alert_repo=alert_repo, cache_repo=cache_repo)
+    sse_broadcaster = SSEBroadcaster(
+        cache_repo=cache_repo,
+        alert_repo=alert_repo,
+        max_connections=cfg.MAX_SSE_CONNECTIONS,
+    )
+    audit_worker = (
+        AuditWorker(
+            cache_repo=cache_repo,
+            transaction_repo=txn_repo,
+            alert_service=alert_svc,
+            explainer_service=explainer_svc,
+            explanation_repo=explanation_repo,
+        )
+        if cfg.LOCAL_MODE
+        else None
+    )
 
     return ServiceContainer(
         settings=cfg,
@@ -105,12 +144,18 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         rule_repo=rule_repo,
         state_repo=state_repo,
         user_repo=user_repo,
+        alert_repo=alert_repo,
+        explanation_repo=explanation_repo,
         feature_service=feature_svc,
         supervised_service=sup_svc,
         anomaly_service=anom_svc,
         rule_service=rule_svc,
+        alert_service=alert_svc,
+        explainer_service=explainer_svc,
         hybrid_service=hybrid_svc,
         dlq_service=dlq_svc,
+        outbox_publisher=outbox_pub,
+        sse_broadcaster=sse_broadcaster,
         audit_worker=audit_worker,
     )
 

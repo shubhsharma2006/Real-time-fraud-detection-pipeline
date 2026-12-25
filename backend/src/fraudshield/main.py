@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 import logging
 import uuid
-from typing import AsyncIterator
 
 from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -36,8 +36,12 @@ def create_app(
             app.state.container = build_container(cfg)
         if app.state.container.audit_worker is not None:
             app.state.container.audit_worker.start()
-        logger.info("FraudShield AI API started (version=%s, local_mode=%s)", cfg.APP_VERSION, cfg.LOCAL_MODE)
+        app.state.container.outbox_publisher.start()
+        app.state.container.sse_broadcaster.ensure_started()
+        logger.info("FraudShield AI API started (version=%s, local_mode=%s)", cfg.APP_VERSION, cfg.APP_VERSION)
         yield
+        await app.state.container.sse_broadcaster.stop()
+        app.state.container.outbox_publisher.stop(drain=True)
         if app.state.container.audit_worker is not None:
             app.state.container.audit_worker.stop(drain=True)
         logger.info("FraudShield AI API shutting down")
@@ -58,7 +62,10 @@ def create_app(
     )
 
     @app.middleware("http")
-    async def correlation_id_middleware(request: Request, call_next: any) -> Response:
+    async def correlation_id_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
         req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
         token = request_id_ctx.set(req_id)
         try:

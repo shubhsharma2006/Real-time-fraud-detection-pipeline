@@ -1,13 +1,16 @@
 import type {
+  FraudAlert,
   FraudRule,
   HealthStatus,
   HybridDetectionResponse,
   MetricsSnapshot,
   ModelCard,
   ModelListResponse,
+  PaginatedAlerts,
   PaginatedTransactions,
   RuleAuditEntry,
   RuleCreatePayload,
+  TransactionExplanation,
   TransactionRequestPayload,
 } from "../types/fraud";
 
@@ -66,7 +69,7 @@ async function request<T>(
 
 export const apiClient = {
   getHealthReady: () => request<HealthStatus>("/health/ready"),
-  getMetrics: () => request<MetricsSnapshot>("/metrics"),
+  getMetrics: (token: string) => request<MetricsSnapshot>("/metrics", {}, token),
 
   login: (username: string, password: string) =>
     request<AuthSession & { expires_in: number }>("/api/v1/auth/login", {
@@ -115,6 +118,41 @@ export const apiClient = {
     request<{ status: string; active_version: string }>(
       `/api/v1/models/${encodeURIComponent(version)}/activate`,
       { method: "POST" },
+      token,
+    ),
+
+  listAlerts: (token: string, severity?: string, statusFilter?: string) => {
+    const params = new URLSearchParams({ limit: "50", offset: "0" });
+    if (severity && severity !== "ALL") params.set("severity", severity);
+    if (statusFilter && statusFilter !== "ALL") params.set("status", statusFilter);
+    return request<PaginatedAlerts>(`/api/v1/alerts?${params.toString()}`, {}, token);
+  },
+
+  acknowledgeAlert: (alertId: string, token: string) =>
+    request<FraudAlert>(
+      `/api/v1/alerts/${encodeURIComponent(alertId)}/ack`,
+      { method: "POST" },
+      token,
+    ),
+
+  resolveAlert: (alertId: string, token: string) =>
+    request<FraudAlert>(
+      `/api/v1/alerts/${encodeURIComponent(alertId)}/resolve`,
+      { method: "POST" },
+      token,
+    ),
+
+  explainTransaction: (transactionId: string, token: string) =>
+    request<TransactionExplanation>(
+      `/api/v1/transactions/${encodeURIComponent(transactionId)}/explain`,
+      {},
+      token,
+    ),
+
+  explainPayload: (payload: TransactionRequestPayload, token: string) =>
+    request<TransactionExplanation>(
+      "/api/v1/explain",
+      { method: "POST", body: JSON.stringify(payload) },
       token,
     ),
 };

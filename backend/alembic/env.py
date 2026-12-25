@@ -8,7 +8,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from fraudshield.core.config import get_settings
-from fraudshield.models import audit, model_registry, rule, transaction, user  # noqa: F401
+from fraudshield.models import alert, audit, explanation, model_registry, rule, transaction, user  # noqa: F401
 from fraudshield.models.base import Base
 
 config = context.config

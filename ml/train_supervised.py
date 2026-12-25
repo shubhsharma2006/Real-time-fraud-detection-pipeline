@@ -10,6 +10,7 @@ from sklearn.ensemble import (
     VotingClassifier,
 )
 from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -68,10 +69,17 @@ def train_supervised_ensemble(
     cv_folds = 3 if positives >= 15 else 2
     method = "isotonic" if positives >= 100 else "sigmoid"
 
+    tscv = TimeSeriesSplit(n_splits=cv_folds)
+    has_both_classes_per_fold = all(
+        y_train.iloc[tr_idx].nunique() == 2 and y_train.iloc[va_idx].nunique() == 2
+        for tr_idx, va_idx in tscv.split(X_train)
+    )
+    cv_strategy = tscv if has_both_classes_per_fold else cv_folds
+
     calibrated = CalibratedClassifierCV(
         estimator=ensemble,
         method=method,
-        cv=cv_folds,
+        cv=cv_strategy,
     )
     calibrated.fit(X_train, y_train)
     return calibrated

@@ -45,9 +45,10 @@ def validate_dataset(df: pd.DataFrame) -> pd.DataFrame:
     if not np.isfinite(clean[numeric_cols].to_numpy()).all():
         raise ValueError("Dataset contains infinite values.")
 
-    clean["Class"] = clean["Class"].astype(int)
-    if not set(clean["Class"].unique()).issubset({0, 1}):
+    raw_class = clean["Class"].to_numpy()
+    if not np.all(np.isin(raw_class, [0, 1])):
         raise ValueError("Target column 'Class' must contain only 0 and 1.")
+    clean["Class"] = clean["Class"].astype(int)
 
     return clean.sort_values("Time", kind="mergesort").reset_index(drop=True)
 
@@ -77,22 +78,34 @@ def generate_synthetic_dataset(
     - Known-pattern fraud (shifted PCA components + elevated amounts, with realistic noise)
     - Controlled zero-day anomalies (unusual PCA/amount combinations)
     """
+    if n_samples < 20:
+        raise ValueError("n_samples must be at least 20.")
+    if not (0.0 < fraud_rate < 0.5):
+        raise ValueError("fraud_rate must be strictly between 0.0 and 0.5.")
+
     rng = np.random.default_rng(seed)
 
     time_vals = np.sort(rng.uniform(0, 172_800, size=n_samples))
     n_fraud = max(10, int(n_samples * fraud_rate))
     labels = np.zeros(n_samples, dtype=int)
-    fraud_idx = rng.choice(n_samples, size=n_fraud, replace=False)
-    labels[fraud_idx] = 1
+
+    # Isolate zero-day anomalies strictly in the final 15% chronological test window
+    # so chronological_split(0.70, 0.15) never leaks zero-day patterns into train/val.
+    test_start = int(n_samples * 0.85)
+    test_pool = np.arange(test_start, n_samples)
+    known_split = int(n_fraud * 0.75)
+    n_zeroday = min(len(test_pool), max(1, n_fraud - known_split))
+    n_known = min(n_samples - n_zeroday, max(1, n_fraud - n_zeroday))
+
+    zeroday_idx = rng.choice(test_pool, size=n_zeroday, replace=False)
+    remaining_pool = np.setdiff1d(np.arange(n_samples), zeroday_idx, assume_unique=True)
+    known_idx = rng.choice(remaining_pool, size=n_known, replace=False)
+    labels[known_idx] = 1
+    labels[zeroday_idx] = 1
 
     # Baseline legitimate PCA features (standard normal with mild variance differences)
     pca = rng.normal(loc=0.0, scale=1.0, size=(n_samples, 28))
     amounts = np.exp(rng.normal(loc=3.6, scale=1.1, size=n_samples))  # median ~ $36
-
-    # Inject overlapping fraud signals (moderate shifts + noise so model cannot get trivial 1.00)
-    known_split = int(n_fraud * 0.75)
-    known_idx = fraud_idx[:known_split]
-    zeroday_idx = fraud_idx[known_split:]
 
     # Known fraud pattern: subtle shifts in V1, V2, V4, V11, V12, V14, V17
     pca[known_idx, 0] += rng.normal(-1.8, 1.1, size=len(known_idx))   # V1
@@ -117,6 +130,12 @@ def generate_synthetic_dataset(
 
     df = validate_dataset(pd.DataFrame(data))
     df["data_source"] = "SYNTHETIC"
+    pattern = np.full(n_samples, "LEGIT", dtype=object)
+    pattern[known_idx] = "KNOWN"
+    pattern[zeroday_idx] = "ZERODAY"
+    # Map pattern along the same Time sort order as validate_dataset
+    sort_order = np.argsort(np.round(time_vals, 2), kind="mergesort")
+    df["fraud_pattern"] = pattern[sort_order]
 
     if output_path is not None:
         out = Path(output_path)

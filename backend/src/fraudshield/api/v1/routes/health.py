@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from fraudshield.api.dependencies import ServiceContainer, get_container
 from fraudshield.core.metrics import metrics_registry
+from fraudshield.core.security import AuthPrincipal, require_viewer
 from fraudshield.schemas.common import HealthStatus
 
 router = APIRouter(tags=["Health & Metrics"])
@@ -71,5 +72,5 @@ def readiness(container: ServiceContainer = Depends(get_container)) -> HealthSta
 
 
 @router.get("/metrics")
-def get_metrics() -> dict[str, Any]:
+def get_metrics(_principal: AuthPrincipal = Depends(require_viewer)) -> dict[str, Any]:
     return metrics_registry.snapshot()

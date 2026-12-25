@@ -26,6 +26,7 @@ class TransactionRecord(Base):
     rule_score: Mapped[float] = mapped_column(Float)
     triggered_rules_json: Mapped[str] = mapped_column(Text, default="[]")
     override_applied: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    features_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     model_version: Mapped[str] = mapped_column(String(32))
     latency_ms: Mapped[float] = mapped_column(Float)
     timestamp: Mapped[datetime] = mapped_column(

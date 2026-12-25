@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 import math
 from typing import Literal
 
@@ -76,3 +77,34 @@ class BatchDetectionRequest(BaseModel):
     """Batch scoring request (max 100 transactions per call)."""
 
     transactions: list[TransactionRequest] = Field(min_length=1, max_length=100)
+
+
+class RawPaymentRequest(BaseModel):
+    """Production raw-payment contract (ML-02 & ML-09) without PCA V1..V28."""
+
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    timestamp_utc: datetime
+    Amount: float = Field(gt=0.0, le=10_000_000.0)
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+
+    account_id: str = Field(default="acct_anonymous", max_length=128)
+    device_id: str = Field(default="dev_unknown", max_length=128)
+    payment_method: str = Field(default="card", max_length=64)
+    merchant_id: str = Field(default="merch_unknown", max_length=128)
+    ip_address: str = Field(default="0.0.0.0", max_length=64)
+    customer_tier: Literal["standard", "premium", "enterprise"] = "standard"
+
+    @field_validator("currency")
+    @classmethod
+    def validate_raw_currency(cls, v: str) -> str:
+        code = v.upper()
+        if code not in SUPPORTED_CURRENCIES:
+            raise ValueError(f"Unsupported currency '{v}'. Supported: {sorted(SUPPORTED_CURRENCIES)}")
+        return code
+
+    @field_validator("Amount")
+    @classmethod
+    def validate_raw_amount_finite(cls, v: float) -> float:
+        if not math.isfinite(v):
+            raise ValueError("Amount must be finite (not NaN or Inf).")
+        return v

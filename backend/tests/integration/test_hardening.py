@@ -123,8 +123,8 @@ def test_redis_outage_graceful_degradation_preserves_idempotency_and_audit(tmp_p
         assert txns["total"] == 1
         assert txns["items"][0]["transaction_id"] == b1["transaction_id"]
 
-        # Metrics expose degraded counters
-        m = client.get("/metrics").json()
+        # Metrics expose degraded counters (requires viewer+ auth)
+        m = client.get("/metrics", headers=ANALYST_HEADERS).json()
         assert m["degraded_requests_total"] >= 1
         assert m["redis_errors_total"] >= 1
 

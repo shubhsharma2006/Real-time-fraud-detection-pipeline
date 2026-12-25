@@ -35,12 +35,18 @@ def compute_ece(y_true: np.ndarray, y_prob: np.ndarray, n_bins: int = 10) -> flo
 
 def recall_at_capacity(y_true: np.ndarray, y_score: np.ndarray, capacity_frac: float) -> float:
     """Fraud detection rate (recall) when reviewing only the top `capacity_frac` highest-risk txns."""
-    total_pos = int(y_true.sum())
-    if total_pos == 0 or len(y_true) == 0:
+    if not (0.0 < capacity_frac <= 1.0):
+        raise ValueError("capacity_frac must be in (0.0, 1.0].")
+    y_true_arr = np.asarray(y_true, dtype=int)
+    y_score_arr = np.asarray(y_score, dtype=float)
+    if len(y_true_arr) != len(y_score_arr):
+        raise ValueError("y_true and y_score must have the same length.")
+    total_pos = int(y_true_arr.sum())
+    if total_pos == 0 or len(y_true_arr) == 0:
         return 0.0
-    k = max(1, int(len(y_true) * capacity_frac))
-    top_k_idx = np.argsort(y_score)[::-1][:k]
-    return float(y_true[top_k_idx].sum() / total_pos)
+    k = max(1, int(len(y_true_arr) * capacity_frac))
+    top_k_idx = np.argsort(-y_score_arr, kind="mergesort")[:k]
+    return float(y_true_arr[top_k_idx].sum() / total_pos)
 
 
 def evaluate_predictions(
@@ -51,8 +57,21 @@ def evaluate_predictions(
     source_label: str = "SYNTHETIC",
 ) -> dict[str, Any]:
     """Compute comprehensive fraud evaluation metrics at operating thresholds."""
-    y_true_arr = np.asarray(y_true, dtype=int)
+    raw_true = np.asarray(y_true)
     y_score_arr = np.asarray(y_score, dtype=float)
+
+    if len(raw_true) == 0 or len(y_score_arr) == 0:
+        raise ValueError("y_true and y_score must be non-empty.")
+    if len(raw_true) != len(y_score_arr):
+        raise ValueError("y_true and y_score must have the same length.")
+    if not np.all(np.isin(raw_true, [0, 1])):
+        raise ValueError("y_true must contain only binary values 0 and 1.")
+    if not np.isfinite(y_score_arr).all():
+        raise ValueError("y_score must contain only finite values.")
+    if not (0.0 <= review_threshold <= block_threshold <= 1.0):
+        raise ValueError("Thresholds must satisfy 0.0 <= review_threshold <= block_threshold <= 1.0.")
+
+    y_true_arr = raw_true.astype(int)
 
     has_both_classes = len(np.unique(y_true_arr)) == 2
     roc_auc = float(roc_auc_score(y_true_arr, y_score_arr)) if has_both_classes else 0.0
@@ -90,3 +109,51 @@ def evaluate_predictions(
         "at_review_threshold": _threshold_stats(review_threshold),
         "at_block_threshold": _threshold_stats(block_threshold),
     }
+
+
+def evaluate_temporal_drift(
+    time_values: np.ndarray,
+    y_true: np.ndarray,
+    y_score: np.ndarray,
+    n_windows: int = 3,
+    review_threshold: float = 0.30,
+    block_threshold: float = 0.70,
+    source_label: str = "SYNTHETIC",
+) -> list[dict[str, Any]]:
+    """Evaluate model stability across sequential chronological windows of the test set."""
+    if n_windows < 1:
+        raise ValueError("n_windows must be >= 1.")
+    t_arr = np.asarray(time_values, dtype=float)
+    y_true_arr = np.asarray(y_true, dtype=int)
+    y_score_arr = np.asarray(y_score, dtype=float)
+    if not (len(t_arr) == len(y_true_arr) == len(y_score_arr)):
+        raise ValueError("time_values, y_true, and y_score must have the same length.")
+
+    n = len(y_true_arr)
+    edges = np.linspace(0, n, n_windows + 1, dtype=int)
+    windows: list[dict[str, Any]] = []
+    for idx in range(n_windows):
+        start, end = int(edges[idx]), int(edges[idx + 1])
+        if end <= start:
+            continue
+        report = evaluate_predictions(
+            y_true_arr[start:end],
+            y_score_arr[start:end],
+            review_threshold=review_threshold,
+            block_threshold=block_threshold,
+            source_label=source_label,
+        )
+        windows.append(
+            {
+                "window_index": idx + 1,
+                "time_start": round(float(t_arr[start]), 2),
+                "time_end": round(float(t_arr[end - 1]), 2),
+                "n_samples": report["n_samples"],
+                "n_fraud": report["n_fraud"],
+                "roc_auc": report["roc_auc"],
+                "pr_auc": report["pr_auc"],
+                "recall_at_top_1pct_capacity": report["recall_at_top_1pct_capacity"],
+                "block_fpr": report["at_block_threshold"]["fpr"],
+            }
+        )
+    return windows

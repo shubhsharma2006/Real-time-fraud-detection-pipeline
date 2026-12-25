@@ -2,6 +2,8 @@ import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { RiskGauge } from "./components/RiskGauge";
+import { ShapWaterfall } from "./components/ShapWaterfall";
+import { LiveMonitor } from "./pages/LiveMonitor";
 
 describe("FraudShield Frontend", () => {
   beforeEach(() => {
@@ -62,5 +64,81 @@ describe("FraudShield Frontend", () => {
     render(<App />);
     expect(screen.getByRole("button", { name: /Transaction Tester/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Rule Admin/i })).toBeInTheDocument();
+  });
+
+  it("hides Acknowledge button for viewer role in LiveMonitor", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string) => {
+        if (url.includes("/api/v1/stream/events")) {
+          return new Promise(() => {}); // keep stream pending in unit test
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              requests_total: 1,
+              errors_total: 0,
+              decisions: { BLOCK: 1 },
+              avg_latency_ms: 10,
+              max_latency_ms: 10,
+              items: [
+                {
+                  alert_id: "a1",
+                  event_id: "e1",
+                  transaction_id: "t1",
+                  alert_type: "HIGH_RISK_TRANSACTION",
+                  account_id: "acct_1",
+                  device_id: "dev_1",
+                  ip_address: "1.1.1.1",
+                  severity: "CRITICAL",
+                  risk_score: 0.92,
+                  decision: "BLOCK",
+                  reason: "High risk",
+                  metadata: {},
+                  status: "OPEN",
+                  acknowledged_by: null,
+                  acknowledged_at: null,
+                  resolved_by: null,
+                  resolved_at: null,
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                },
+              ],
+              total: 1,
+            }),
+        });
+      }),
+    );
+
+    render(<LiveMonitor apiKey="jwt.viewer" role="viewer" />);
+    expect(await screen.findByText("HIGH_RISK_TRANSACTION")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Acknowledge/i })).not.toBeInTheDocument();
+  });
+
+  it("renders ShapWaterfall with reason codes and anomaly drivers", () => {
+    render(
+      <ShapWaterfall
+        explanation={{
+          transaction_id: "txn-xai-1",
+          decision: "BLOCK",
+          final_risk_score: 0.91,
+          base_value: 0.0123,
+          explainer_type: "tree_shap",
+          top_features: [
+            { feature: "V14", value: -3.1, shap_value: 0.25, direction: "INCREASES_RISK" },
+          ],
+          anomaly_drivers: [{ feature: "V14", value: -3.1, deviation_z: -4.2 }],
+          reason_codes: ["V14 (-3.1) increased supervised fraud risk (+0.2500)"],
+          triggered_rules: [],
+          model_version: "v1.0.0",
+          cached: false,
+          latency_ms: 8.5,
+        }}
+      />,
+    );
+    expect(screen.getByText(/Explainable AI \(SHAP Feature Attributions\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/V14 \(-3.1\) increased supervised fraud risk/i)).toBeInTheDocument();
   });
 });

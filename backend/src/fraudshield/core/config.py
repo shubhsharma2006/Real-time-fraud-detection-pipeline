@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -47,6 +48,26 @@ class Settings(BaseSettings):
     # Velocity & Idempotency
     VELOCITY_WINDOW_SECONDS: int = 300
     IDEMPOTENCY_TTL_SECONDS: int = 86_400
+
+    # Component 2: Alerting & SSE
+    ALERT_COOLDOWN_SECONDS: int = 300
+    TRUSTED_SHARED_IPS: list[str] = ["127.0.0.1"]
+    TRUSTED_SHARED_DEVICES: list[str] = []
+    MAX_SSE_CONNECTIONS: int = 100
+
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> Settings:
+        """Fail closed in production if development default credentials are still configured."""
+        if self.APP_ENV.lower() == "production":
+            if self.JWT_SECRET_KEY == "dev-jwt-secret-change-in-production-32chars" or len(self.JWT_SECRET_KEY) < 32:
+                raise ValueError("Production requires a custom JWT_SECRET_KEY (>= 32 chars).")
+            if "change-me" in self.API_KEY_ANALYST or "change-me" in self.API_KEY_ADMIN:
+                raise ValueError("Production requires custom API_KEY_ANALYST and API_KEY_ADMIN.")
+            if self.BOOTSTRAP_ADMIN_PASSWORD == "Admin@FraudShield1":
+                raise ValueError("Production requires a custom BOOTSTRAP_ADMIN_PASSWORD.")
+            if not self.LOCAL_MODE and "fraudshield:fraudshield@" in self.DATABASE_URL:
+                raise ValueError("Production requires non-default DATABASE_URL credentials.")
+        return self
 
 
 @lru_cache

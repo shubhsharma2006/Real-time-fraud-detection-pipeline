@@ -1,9 +1,14 @@
 import { useState } from "react";
-import { Play } from "lucide-react";
+import { Play, Sparkles } from "lucide-react";
 import { PillarBreakdown } from "../components/PillarBreakdown";
 import { RiskGauge } from "../components/RiskGauge";
+import { ShapWaterfall } from "../components/ShapWaterfall";
 import { apiClient } from "../services/apiClient";
-import type { HybridDetectionResponse, TransactionRequestPayload } from "../types/fraud";
+import type {
+  HybridDetectionResponse,
+  TransactionExplanation,
+  TransactionRequestPayload,
+} from "../types/fraud";
 
 interface TransactionTesterProps {
   apiKey: string;
@@ -59,6 +64,8 @@ export function TransactionTester({ apiKey }: TransactionTesterProps) {
   const [form, setForm] = useState<TransactionRequestPayload>(PRESETS.normal);
   const [idempotencyKey, setIdempotencyKey] = useState("");
   const [result, setResult] = useState<HybridDetectionResponse | null>(null);
+  const [explanation, setExplanation] = useState<TransactionExplanation | null>(null);
+  const [explaining, setExplaining] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,6 +73,7 @@ export function TransactionTester({ apiKey }: TransactionTesterProps) {
     e.preventDefault();
     setLoading(true);
     setError(null);
+    setExplanation(null);
     try {
       const payload: TransactionRequestPayload = {
         ...form,
@@ -77,6 +85,19 @@ export function TransactionTester({ apiKey }: TransactionTesterProps) {
       setError(err instanceof Error ? err.message : "Prediction request failed");
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleExplain = async () => {
+    setExplaining(true);
+    setError(null);
+    try {
+      const exp = await apiClient.explainPayload(form, apiKey);
+      setExplanation(exp);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "SHAP explanation failed");
+    } finally {
+      setExplaining(false);
     }
   };
 
@@ -221,6 +242,16 @@ export function TransactionTester({ apiKey }: TransactionTesterProps) {
                   </span>
                 )}
               </div>
+              <button
+                type="button"
+                disabled={explaining}
+                onClick={() => void handleExplain()}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-emerald-300"
+              >
+                <Sparkles className="w-4 h-4" />
+                {explaining ? "Computing SHAP Attributions..." : "Explain Prediction (SHAP)"}
+              </button>
+              {explanation && <ShapWaterfall explanation={explanation} />}
             </>
           ) : (
             <div className="rounded-xl border border-dashed border-slate-800 bg-slate-900/30 p-12 text-center text-sm text-slate-500">
