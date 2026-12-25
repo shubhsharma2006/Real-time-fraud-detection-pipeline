@@ -177,3 +177,31 @@ export interface PaginatedAlerts {
   limit: number;
   offset: number;
 }
+
+export interface FeatureContribution {
+  feature: string;
+  value: number;
+  shap_value: number;
+  direction: "INCREASES_RISK" | "DECREASES_RISK";
+}
+
+export interface AnomalyDriver {
+  feature: string;
+  value: number;
+  deviation_z: number;
+}
+
+export interface TransactionExplanation {
+  transaction_id: string;
+  decision: Decision;
+  final_risk_score: number;
+  base_value: number;
+  explainer_type: "tree_shap" | "heuristic_fallback";
+  top_features: FeatureContribution[];
+  anomaly_drivers: AnomalyDriver[];
+  reason_codes: string[];
+  triggered_rules: TriggeredRuleDetail[];
+  model_version: string;
+  cached: boolean;
+  latency_ms: number;
+}

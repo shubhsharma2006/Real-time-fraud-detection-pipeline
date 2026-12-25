@@ -9,7 +9,11 @@ from fastapi import APIRouter, Depends
 from fraudshield.api.dependencies import ServiceContainer, get_container
 from fraudshield.core.security import AuthPrincipal, enforce_rate_limit, require_analyst
 from fraudshield.schemas.detection import BatchDetectionResponse, HybridDetectionResponse
-from fraudshield.schemas.transaction import BatchDetectionRequest, TransactionRequest
+from fraudshield.schemas.transaction import (
+    BatchDetectionRequest,
+    RawPaymentRequest,
+    TransactionRequest,
+)
 
 router = APIRouter(prefix="/detect", tags=["Detection"])
 
@@ -47,3 +51,17 @@ def detect_batch(
         total_processed=len(results),
         total_latency_ms=total_ms,
     )
+
+
+@router.post(
+    "/raw",
+    response_model=HybridDetectionResponse,
+    dependencies=[Depends(enforce_rate_limit)],
+)
+def detect_raw_payment(
+    payload: RawPaymentRequest,
+    _principal: AuthPrincipal = Depends(require_analyst),
+    container: ServiceContainer = Depends(get_container),
+) -> HybridDetectionResponse:
+    """Evaluate a raw payment-gateway transaction without PCA V1..V28."""
+    return container.hybrid_service.evaluate_raw(payload)

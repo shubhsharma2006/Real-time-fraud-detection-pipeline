@@ -22,7 +22,7 @@ def build_engine(settings: Settings) -> Engine:
 def init_db(engine: Engine) -> sessionmaker[Session]:
     """Create tables if they don't exist and return a session factory."""
     # Import models so metadata is populated before create_all
-    from fraudshield.models import alert, audit, model_registry, rule, transaction, user  # noqa: F401
+    from fraudshield.models import alert, audit, explanation, model_registry, rule, transaction, user  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
     return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)

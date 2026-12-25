@@ -92,3 +92,17 @@ def compute_schema_hash() -> str:
     """Deterministic hash of FEATURE_ORDER to detect training-serving schema drift."""
     payload = json.dumps(FEATURE_ORDER, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(payload).hexdigest()[:16]
+
+
+def compute_offline_rule_scores(df: pd.DataFrame) -> np.ndarray:
+    """Evaluate deterministic amount and odd-hour rules offline matching RuleEngineService."""
+    amounts = df["Amount"].astype(float)
+    if "currency" in df.columns:
+        amounts = normalize_amount_to_usd(amounts, df["currency"])
+    hours = ((np.maximum(df["Time"].astype(float), 0.0) // 3600) % 24).astype(int)
+
+    scores = np.zeros(len(df), dtype=float)
+    scores += np.where(amounts > 5000.0, 0.40, 0.0)
+    scores += np.where(amounts > 25000.0, 0.55, 0.0)
+    scores += np.where((hours >= 0) & (hours <= 4) & (amounts > 1500.0), 0.35, 0.0)
+    return np.clip(scores, 0.0, 1.0)

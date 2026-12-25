@@ -7,14 +7,18 @@ import threading
 import time
 from typing import Any
 
+import pandas as pd
+
 from fraudshield.core.config import get_settings
 from fraudshield.models.base import build_engine, init_db
 from fraudshield.repositories.alert_repo import AlertRepository
 from fraudshield.repositories.cache_repo import CacheRepository, RedisCacheRepository
+from fraudshield.repositories.explanation_repo import ExplanationRepository
 from fraudshield.repositories.transaction_repo import TransactionRepository
 from fraudshield.schemas.detection import HybridDetectionResponse
 from fraudshield.schemas.transaction import TransactionRequest
 from fraudshield.services.alert_service import AlertingService
+from fraudshield.services.explainer_service import ExplainerService
 
 logger = logging.getLogger("fraudshield.worker")
 
@@ -27,6 +31,8 @@ class AuditWorker:
         cache_repo: CacheRepository,
         transaction_repo: TransactionRepository,
         alert_service: AlertingService | None = None,
+        explainer_service: ExplainerService | None = None,
+        explanation_repo: ExplanationRepository | None = None,
         max_retries: int = 3,
         base_backoff_sec: float = 0.05,
         poll_interval_sec: float = 0.1,
@@ -34,6 +40,8 @@ class AuditWorker:
         self.cache_repo = cache_repo
         self.transaction_repo = transaction_repo
         self.alert_service = alert_service
+        self.explainer_service = explainer_service
+        self.explanation_repo = explanation_repo
         self.max_retries = max_retries
         self.base_backoff_sec = base_backoff_sec
         self.poll_interval_sec = poll_interval_sec
@@ -62,6 +70,22 @@ class AuditWorker:
                         velocity_count=int(ctx.get("velocity_count", 1)),
                         velocity_available=bool(ctx.get("velocity_available", True)),
                     )
+                if (
+                    self.explainer_service is not None
+                    and self.explanation_repo is not None
+                    and payload.get("decision") in ("REVIEW", "BLOCK")
+                    and "features" in payload
+                ):
+                    resp_obj = HybridDetectionResponse.model_validate(payload)
+                    feat_df = pd.DataFrame([payload["features"]])
+                    exp = self.explainer_service.explain(
+                        transaction_id=resp_obj.transaction_id,
+                        features=feat_df,
+                        decision=resp_obj.decision,
+                        final_risk_score=resp_obj.final_risk_score,
+                        triggered_rules=resp_obj.pillars.triggered_rules,
+                    )
+                    self.explanation_repo.save_explanation(exp)
                 self.cache_repo.ack_audit(msg_id)
                 return
             except Exception as exc:

@@ -16,11 +16,13 @@ from fraudshield.schemas.detection import (
     PillarBreakdown,
     TransactionSummary,
 )
-from fraudshield.schemas.transaction import TransactionRequest
+from fraudshield.schemas.transaction import RawPaymentRequest, TransactionRequest
 from fraudshield.services.anomaly_service import AnomalyDetectionService
 from fraudshield.services.feature_service import FeatureEngineeringService
 from fraudshield.services.rule_service import RuleEngineService
 from fraudshield.services.supervised_service import SupervisedMLService
+from ml.calibrate_fusion import compute_hybrid_scores
+from ml.raw_features import transform_raw_payment_features
 
 logger = logging.getLogger("fraudshield.hybrid")
 
@@ -68,6 +70,8 @@ class HybridDetectionService:
                 "w_rule": float(raw.get("w_rule", 0.20)),
                 "review_threshold": float(raw.get("review_threshold", 0.30)),
                 "block_threshold": float(raw.get("block_threshold", 0.70)),
+                "anomaly_escalation_threshold": float(raw.get("anomaly_escalation_threshold", 0.96)),
+                "anomaly_escalation_scale": float(raw.get("anomaly_escalation_scale", 0.72)),
             }
         return {
             "w_supervised": 0.55,
@@ -75,6 +79,8 @@ class HybridDetectionService:
             "w_rule": 0.20,
             "review_threshold": 0.30,
             "block_threshold": 0.70,
+            "anomaly_escalation_threshold": 0.96,
+            "anomaly_escalation_scale": 0.72,
         }
 
     def switch_model_version(
@@ -133,11 +139,22 @@ class HybridDetectionService:
             velocity_available=velocity_available,
         )
 
-        # 4. Fuse scores
+        # 4. Fuse scores using canonical 3-engine formula (matches ml/calibrate_fusion.py)
         w_s = self.fusion_config["w_supervised"]
         w_a = self.fusion_config["w_anomaly"]
         w_e = self.fusion_config["w_rule"]
-        final_score = min(1.0, max(0.0, w_s * s_score + w_a * a_score + w_e * rule_res.rule_score))
+        final_score = float(
+            compute_hybrid_scores(
+                s_score,
+                a_score,
+                rule_res.rule_score,
+                w_supervised=w_s,
+                w_anomaly=w_a,
+                w_rule=w_e,
+                anomaly_escalation_threshold=self.fusion_config["anomaly_escalation_threshold"],
+                anomaly_escalation_scale=self.fusion_config["anomaly_escalation_scale"],
+            )
+        )
 
         # 5. Apply authorized overrides & threshold decision
         override_applied: str | None = None
@@ -202,6 +219,7 @@ class HybridDetectionService:
         enqueued_async = self._persist_or_enqueue_audit(
             response,
             txn=txn,
+            features_dict=features.iloc[0].to_dict(),
             velocity_count=velocity_count,
             velocity_available=velocity_available,
             degraded_reasons=degraded_reasons,
@@ -282,6 +300,7 @@ class HybridDetectionService:
         self,
         resp: HybridDetectionResponse,
         txn: TransactionRequest | None = None,
+        features_dict: dict[str, Any] | None = None,
         velocity_count: int = 1,
         velocity_available: bool = True,
         degraded_reasons: list[str] | None = None,
@@ -303,6 +322,8 @@ class HybridDetectionService:
         self._in_memory_history.append(summary)
         payload = resp.model_dump(mode="json")
         payload["device_id"] = txn.device_id if txn is not None else "dev_unknown"
+        if features_dict is not None:
+            payload["features"] = features_dict
         if txn is not None:
             payload["alert_context"] = {
                 "txn": txn.model_dump(mode="json"),
@@ -327,3 +348,132 @@ class HybridDetectionService:
         if self.transaction_repo is not None:
             self.transaction_repo.save_detection(payload)
         return False
+
+    def evaluate_raw(self, raw_txn: RawPaymentRequest) -> HybridDetectionResponse:
+        """Evaluate a raw payment-gateway transaction (ML-02 & ML-09) without PCA V1..V28."""
+        start = time.perf_counter()
+        degraded_reasons: list[str] = []
+
+        if raw_txn.idempotency_key:
+            cached = self._get_idempotent(raw_txn.idempotency_key, degraded_reasons)
+            if cached is not None:
+                return cached.model_copy(
+                    update={
+                        "idempotent_replay": True,
+                        "degraded": cached.degraded or len(degraded_reasons) > 0,
+                        "degraded_reasons": list(dict.fromkeys([*cached.degraded_reasons, *degraded_reasons])),
+                    }
+                )
+
+        velocity_count, velocity_available = self._record_and_get_velocity(
+            raw_txn.account_id, raw_txn.device_id, degraded_reasons
+        )
+        raw_df = transform_raw_payment_features(
+            amount=raw_txn.Amount,
+            currency=raw_txn.currency,
+            timestamp_utc=raw_txn.timestamp_utc,
+            acct_tx_count_5m=velocity_count if velocity_available else 1,
+            payment_method=raw_txn.payment_method,
+            customer_tier=raw_txn.customer_tier,
+        )
+        row = raw_df.iloc[0]
+        amount_usd = float(row["amount_usd"])
+        utc_hour = int(row["utc_hour"])
+
+        # Behavioral risk score from raw payment features until raw-payment ML model is trained
+        behavioral_risk = min(
+            1.0,
+            0.35 * float(row["payment_method_risk"])
+            + (0.25 if row["is_night_utc"] == 1.0 and amount_usd > 1500.0 else 0.0)
+            + (0.30 if velocity_available and velocity_count >= 5 else 0.0)
+            + (0.20 if amount_usd > 5000.0 else 0.0),
+        )
+
+        # Build a proxy TransactionRequest only for RuleEngineService deterministic checks
+        proxy_txn = TransactionRequest(
+            idempotency_key=raw_txn.idempotency_key,
+            Time=float(utc_hour * 3600),
+            Amount=raw_txn.Amount,
+            currency=raw_txn.currency,
+            account_id=raw_txn.account_id,
+            device_id=raw_txn.device_id,
+            payment_method=raw_txn.payment_method,
+            merchant_id=raw_txn.merchant_id,
+            ip_address=raw_txn.ip_address,
+            customer_tier=raw_txn.customer_tier,
+            **{f"V{i}": 0.0 for i in range(1, 29)},
+        )
+        rule_res = self.rule_service.evaluate(
+            proxy_txn,
+            amount_usd=amount_usd,
+            velocity_count=velocity_count,
+            velocity_available=velocity_available,
+        )
+
+        final_score = float(min(1.0, max(0.0, 0.50 * behavioral_risk + 0.50 * rule_res.rule_score)))
+        override_applied: str | None = None
+        decision: Literal["APPROVE", "REVIEW", "BLOCK"]
+        if rule_res.override_decision == "BLOCK":
+            decision = "BLOCK"
+            final_score = max(final_score, 0.95)
+            override_applied = f"FORCE_BLOCK:{rule_res.override_rule_id}"
+        elif rule_res.override_decision == "APPROVE":
+            decision = "APPROVE"
+            override_applied = f"FORCE_APPROVE:{rule_res.override_rule_id}"
+        elif rule_res.override_decision == "REVIEW":
+            decision = "REVIEW"
+            override_applied = f"FORCE_REVIEW:{rule_res.override_rule_id}"
+        else:
+            if final_score < self.fusion_config["review_threshold"]:
+                decision = "APPROVE"
+            elif final_score < self.fusion_config["block_threshold"]:
+                decision = "REVIEW"
+            else:
+                decision = "BLOCK"
+
+        latency_ms = round((time.perf_counter() - start) * 1000.0, 3)
+        response = HybridDetectionResponse(
+            transaction_id=str(uuid.uuid4()),
+            idempotency_key=raw_txn.idempotency_key,
+            idempotent_replay=False,
+            decision=decision,
+            final_risk_score=round(final_score, 6),
+            amount_usd=round(amount_usd, 2),
+            currency=raw_txn.currency,
+            account_id=raw_txn.account_id,
+            pillars=PillarBreakdown(
+                supervised_score=round(behavioral_risk, 6),
+                anomaly_score=0.0,
+                rule_score=round(rule_res.rule_score, 6),
+                weights={"supervised": 0.50, "anomaly": 0.0, "rule": 0.50},
+                triggered_rules=rule_res.triggered_rules,
+                override_applied=override_applied,
+                velocity_available=velocity_available,
+            ),
+            model_version="raw_payment_v1",
+            latency_ms=latency_ms,
+            timestamp=datetime.now(timezone.utc),
+            degraded=len(degraded_reasons) > 0,
+            degraded_reasons=degraded_reasons,
+        )
+
+        if raw_txn.idempotency_key:
+            self._set_idempotent(raw_txn.idempotency_key, response, degraded_reasons)
+
+        enqueued_async = self._persist_or_enqueue_audit(
+            response,
+            txn=proxy_txn,
+            features_dict=row.to_dict(),
+            velocity_count=velocity_count,
+            velocity_available=velocity_available,
+            degraded_reasons=degraded_reasons,
+        )
+        if not enqueued_async and self.alert_service is not None:
+            self.alert_service.evaluate_and_record(
+                txn=proxy_txn,
+                response=response,
+                velocity_count=velocity_count,
+                velocity_available=velocity_available,
+            )
+        metrics_registry.record_prediction(decision, latency_ms, degraded=response.degraded)
+        return response

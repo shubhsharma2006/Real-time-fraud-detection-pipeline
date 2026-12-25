@@ -13,6 +13,11 @@ COPY ml/ ./ml/
 COPY backend/ ./backend/
 COPY artifacts/ ./artifacts/
 
+# Ensure model binaries exist even on a fresh git clone
+RUN if [ ! -f artifacts/v1.0.0/supervised_ensemble.joblib ]; then \
+      python -m ml.run_pipeline --version v1.0.0 --synthetic-samples 20000; \
+    fi
+
 EXPOSE 8001
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s --retries=3 \

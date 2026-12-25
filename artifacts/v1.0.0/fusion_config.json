@@ -1,8 +1,10 @@
 {
-  "w_supervised": 0.45,
-  "w_anomaly": 0.35,
+  "w_supervised": 0.55,
+  "w_anomaly": 0.25,
   "w_rule": 0.2,
   "review_threshold": 0.25,
   "block_threshold": 0.55,
-  "calibration_source": "PUBLIC"
+  "calibration_source": "PUBLIC",
+  "anomaly_escalation_threshold": 0.96,
+  "anomaly_escalation_scale": 0.72
 }

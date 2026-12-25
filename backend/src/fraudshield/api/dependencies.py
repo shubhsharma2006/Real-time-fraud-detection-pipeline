@@ -14,6 +14,7 @@ from fraudshield.repositories.cache_repo import (
     InMemoryCacheRepository,
     RedisCacheRepository,
 )
+from fraudshield.repositories.explanation_repo import ExplanationRepository
 from fraudshield.repositories.rule_repo import RuleRepository
 from fraudshield.repositories.state_repo import SystemStateRepository
 from fraudshield.repositories.transaction_repo import TransactionRepository
@@ -21,6 +22,7 @@ from fraudshield.repositories.user_repo import UserRepository
 from fraudshield.services.alert_service import AlertingService
 from fraudshield.services.anomaly_service import AnomalyDetectionService
 from fraudshield.services.dlq_service import DLQReplayService
+from fraudshield.services.explainer_service import ExplainerService
 from fraudshield.services.feature_service import FeatureEngineeringService
 from fraudshield.services.hybrid_service import HybridDetectionService
 from fraudshield.services.rule_service import RuleEngineService
@@ -41,11 +43,13 @@ class ServiceContainer:
     state_repo: SystemStateRepository
     user_repo: UserRepository
     alert_repo: AlertRepository
+    explanation_repo: ExplanationRepository
     feature_service: FeatureEngineeringService
     supervised_service: SupervisedMLService
     anomaly_service: AnomalyDetectionService
     rule_service: RuleEngineService
     alert_service: AlertingService
+    explainer_service: ExplainerService
     hybrid_service: HybridDetectionService
     dlq_service: DLQReplayService
     outbox_publisher: OutboxPublisher
@@ -64,6 +68,7 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
     user_repo = UserRepository(session_factory)
     user_repo.seed_bootstrap_users(cfg)
     alert_repo = AlertRepository(session_factory)
+    explanation_repo = ExplanationRepository(session_factory)
 
     if cfg.LOCAL_MODE:
         cache_repo: CacheRepository = InMemoryCacheRepository(
@@ -89,6 +94,7 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         verify_integrity=cfg.VERIFY_ARTIFACT_CHECKSUMS,
     )
     rule_svc = RuleEngineService(rule_repo=rule_repo, state_repo=state_repo, cache_repo=cache_repo)
+    explainer_svc = ExplainerService(supervised_service=sup_svc, anomaly_service=anom_svc)
     alert_svc = AlertingService(
         alert_repo=alert_repo,
         cache_repo=cache_repo,
@@ -120,7 +126,13 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         max_connections=cfg.MAX_SSE_CONNECTIONS,
     )
     audit_worker = (
-        AuditWorker(cache_repo=cache_repo, transaction_repo=txn_repo, alert_service=alert_svc)
+        AuditWorker(
+            cache_repo=cache_repo,
+            transaction_repo=txn_repo,
+            alert_service=alert_svc,
+            explainer_service=explainer_svc,
+            explanation_repo=explanation_repo,
+        )
         if cfg.LOCAL_MODE
         else None
     )
@@ -133,11 +145,13 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         state_repo=state_repo,
         user_repo=user_repo,
         alert_repo=alert_repo,
+        explanation_repo=explanation_repo,
         feature_service=feature_svc,
         supervised_service=sup_svc,
         anomaly_service=anom_svc,
         rule_service=rule_svc,
         alert_service=alert_svc,
+        explainer_service=explainer_svc,
         hybrid_service=hybrid_svc,
         dlq_service=dlq_svc,
         outbox_publisher=outbox_pub,

@@ -10,6 +10,7 @@ import type {
   PaginatedTransactions,
   RuleAuditEntry,
   RuleCreatePayload,
+  TransactionExplanation,
   TransactionRequestPayload,
 } from "../types/fraud";
 
@@ -68,7 +69,7 @@ async function request<T>(
 
 export const apiClient = {
   getHealthReady: () => request<HealthStatus>("/health/ready"),
-  getMetrics: () => request<MetricsSnapshot>("/metrics"),
+  getMetrics: (token: string) => request<MetricsSnapshot>("/metrics", {}, token),
 
   login: (username: string, password: string) =>
     request<AuthSession & { expires_in: number }>("/api/v1/auth/login", {
@@ -138,6 +139,20 @@ export const apiClient = {
     request<FraudAlert>(
       `/api/v1/alerts/${encodeURIComponent(alertId)}/resolve`,
       { method: "POST" },
+      token,
+    ),
+
+  explainTransaction: (transactionId: string, token: string) =>
+    request<TransactionExplanation>(
+      `/api/v1/transactions/${encodeURIComponent(transactionId)}/explain`,
+      {},
+      token,
+    ),
+
+  explainPayload: (payload: TransactionRequestPayload, token: string) =>
+    request<TransactionExplanation>(
+      "/api/v1/explain",
+      { method: "POST", body: JSON.stringify(payload) },
       token,
     ),
 };

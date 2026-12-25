@@ -16,7 +16,7 @@ from typing import Any
 import joblib
 import numpy as np
 
-from ml.calibrate_fusion import calibrate_fusion_weights
+from ml.calibrate_fusion import calibrate_fusion_weights, compute_hybrid_scores
 from ml.data_loader import (
     ChronologicalSplit,
     audit_dataset,
@@ -24,8 +24,14 @@ from ml.data_loader import (
     generate_synthetic_dataset,
     load_public_dataset,
 )
-from ml.evaluate import evaluate_predictions
-from ml.features import FEATURE_ORDER, compute_schema_hash, fit_feature_stats, transform_features
+from ml.evaluate import evaluate_predictions, evaluate_temporal_drift
+from ml.features import (
+    FEATURE_ORDER,
+    compute_offline_rule_scores,
+    compute_schema_hash,
+    fit_feature_stats,
+    transform_features,
+)
 from ml.train_anomaly import train_anomaly_detector
 from ml.train_supervised import train_baseline_logistic, train_supervised_ensemble
 
@@ -79,12 +85,14 @@ def run_pipeline(
     supervised_model = train_supervised_ensemble(X_train, y_train)
     anomaly_bundle = train_anomaly_detector(X_train, y_train, X_val)
 
-    # 4. Validation-based Fusion Weight Calibration
+    # 4. Validation-based 3-Engine Fusion Weight Calibration
     s_val = supervised_model.predict_proba(X_val)[:, 1]
     a_val = anomaly_bundle.score_samples(X_val)
+    e_val = compute_offline_rule_scores(primary_split.val)
     fusion_cfg = calibrate_fusion_weights(
         s_val=s_val,
         a_val=a_val,
+        e_val=e_val,
         y_val=y_val.to_numpy(),
         source_label=primary_split.source_label,
     )
@@ -101,10 +109,16 @@ def run_pipeline(
         lr_test = baseline_lr.predict_proba(X_test)[:, 1]
         s_test = supervised_model.predict_proba(X_test)[:, 1]
         a_test = anomaly_bundle.score_samples(X_test)
-        fused_test = np.clip(
-            fusion_cfg.w_supervised * s_test + fusion_cfg.w_anomaly * a_test,
-            0.0,
-            1.0,
+        e_test = compute_offline_rule_scores(split.test)
+        fused_test = compute_hybrid_scores(
+            s_test,
+            a_test,
+            e_test,
+            w_supervised=fusion_cfg.w_supervised,
+            w_anomaly=fusion_cfg.w_anomaly,
+            w_rule=fusion_cfg.w_rule,
+            anomaly_escalation_threshold=fusion_cfg.anomaly_escalation_threshold,
+            anomaly_escalation_scale=fusion_cfg.anomaly_escalation_scale,
         )
         evaluation_reports[report_key] = {
             "logistic_baseline": evaluate_predictions(
@@ -135,7 +149,36 @@ def run_pipeline(
                 block_threshold=fusion_cfg.block_threshold,
                 source_label=split.source_label,
             ),
+            "temporal_drift_windows": evaluate_temporal_drift(
+                split.test["Time"].to_numpy(),
+                y_test,
+                fused_test,
+                n_windows=3,
+                review_threshold=fusion_cfg.review_threshold,
+                block_threshold=fusion_cfg.block_threshold,
+                source_label=split.source_label,
+            ),
         }
+        if "fraud_pattern" in split.test.columns:
+            patterns = split.test["fraud_pattern"].to_numpy()
+            known_mask = (patterns == "LEGIT") | (patterns == "KNOWN")
+            zeroday_mask = (patterns == "LEGIT") | (patterns == "ZERODAY")
+            if int(y_test[known_mask].sum()) > 0:
+                evaluation_reports[report_key]["synthetic_known_pattern"] = evaluate_predictions(
+                    y_test[known_mask],
+                    fused_test[known_mask],
+                    review_threshold=fusion_cfg.review_threshold,
+                    block_threshold=fusion_cfg.block_threshold,
+                    source_label=split.source_label,
+                )
+            if int(y_test[zeroday_mask].sum()) > 0:
+                evaluation_reports[report_key]["synthetic_zeroday_only"] = evaluate_predictions(
+                    y_test[zeroday_mask],
+                    fused_test[zeroday_mask],
+                    review_threshold=fusion_cfg.review_threshold,
+                    block_threshold=fusion_cfg.block_threshold,
+                    source_label=split.source_label,
+                )
 
     # 6. Persist versioned artifacts + SHA-256 checksums
     sup_path = out_dir / "supervised_ensemble.joblib"

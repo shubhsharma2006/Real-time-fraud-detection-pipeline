@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
+import { ShapWaterfall } from "../components/ShapWaterfall";
 import { apiClient } from "../services/apiClient";
-import type { Decision, TransactionSummary } from "../types/fraud";
+import type { Decision, TransactionExplanation, TransactionSummary } from "../types/fraud";
 
 interface TransactionExplorerProps {
   apiKey: string;
@@ -17,7 +18,18 @@ export function TransactionExplorer({ apiKey }: TransactionExplorerProps) {
   const [total, setTotal] = useState(0);
   const [query, setQuery] = useState("");
   const [decisionFilter, setDecisionFilter] = useState<string>("ALL");
+  const [selectedExp, setSelectedExp] = useState<TransactionExplanation | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleInspectExplain = async (txnId: string) => {
+    try {
+      const exp = await apiClient.explainTransaction(txnId, apiKey);
+      setSelectedExp(exp);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load SHAP explanation");
+    }
+  };
 
   const load = useCallback(async () => {
     try {
@@ -101,6 +113,7 @@ export function TransactionExplorer({ apiKey }: TransactionExplorerProps) {
               <th className="px-4 py-3">Rule</th>
               <th className="px-4 py-3">Decision</th>
               <th className="px-4 py-3">Model</th>
+              <th className="px-4 py-3">XAI</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-800/80">
@@ -136,12 +149,39 @@ export function TransactionExplorer({ apiKey }: TransactionExplorerProps) {
                     </span>
                   </td>
                   <td className="px-4 py-3 font-mono text-slate-400">{t.model_version}</td>
+                  <td className="px-4 py-3">
+                    <button
+                      type="button"
+                      onClick={() => void handleInspectExplain(t.transaction_id)}
+                      className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-emerald-300 font-medium"
+                    >
+                      Explain
+                    </button>
+                  </td>
                 </tr>
               ))
             )}
           </tbody>
         </table>
       </div>
+
+      {selectedExp && (
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span>
+              Explanation for <span className="font-mono text-slate-200">{selectedExp.transaction_id}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelectedExp(null)}
+              className="text-slate-400 hover:text-white"
+            >
+              Close
+            </button>
+          </div>
+          <ShapWaterfall explanation={selectedExp} />
+        </div>
+      )}
     </div>
   );
 }

@@ -54,6 +54,7 @@ class TransactionRepository:
                 rule_score=float(pillars["rule_score"]),
                 triggered_rules_json=json.dumps(pillars.get("triggered_rules", [])),
                 override_applied=pillars.get("override_applied"),
+                features_json=json.dumps(data["features"]) if data.get("features") else None,
                 model_version=data["model_version"],
                 latency_ms=float(data["latency_ms"]),
             )
@@ -97,6 +98,10 @@ class TransactionRepository:
                 latency_ms=rec.latency_ms,
                 timestamp=rec.timestamp,
             )
+
+    def get_transaction_record(self, transaction_id: str) -> TransactionRecord | None:
+        with self._session_factory() as session:
+            return session.get(TransactionRecord, transaction_id)
 
     def list_transactions(
         self,

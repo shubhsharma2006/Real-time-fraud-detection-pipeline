@@ -44,7 +44,7 @@ export function LiveMonitor({ apiKey, role = "viewer" }: LiveMonitorProps) {
   const loadSnapshot = useCallback(async () => {
     try {
       const [m, t, a] = await Promise.all([
-        apiClient.getMetrics(),
+        apiClient.getMetrics(apiKey),
         apiClient.listTransactions(30, 0, apiKey),
         apiClient.listAlerts(apiKey),
       ]);
@@ -125,7 +125,7 @@ export function LiveMonitor({ apiKey, role = "viewer" }: LiveMonitorProps) {
                     if (prev.some((x) => x.transaction_id === summary.transaction_id)) return prev;
                     return [summary, ...prev].slice(0, 30);
                   });
-                  void apiClient.getMetrics().then(setMetrics).catch(() => {});
+                  void apiClient.getMetrics(apiKey).then(setMetrics).catch(() => {});
                 } else if (
                   evtType === "alert_created" ||
                   evtType === "alert_acknowledged" ||
