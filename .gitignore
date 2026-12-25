@@ -1,27 +1,66 @@
+# Python & Virtual Environments
 __pycache__/
 *.py[cod]
 *.pyc
-.env
+*.pyo
 .venv/
 venv/
-*.db
-*.sqlite3
+*.egg-info/
+dist/
+build/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+htmlcov/
 
-# Data & ML artifacts (keep out of Git)
+# Environment, Keys & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+
+# Documentation (keep only README.md)
+*.md
+!README.md
+
+# Docker Local Overrides
+infrastructure/docker-compose.override.yml
+
+# Databases & Logs
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Data & ML Binary Artifacts
 data/raw/*.csv
 data/raw/*.zip
+data/raw/*.parquet
 data/synthetic/*.csv
 artifacts/**/*.joblib
 artifacts/**/*.pkl
 models/*.pkl
 
-# Legacy & Frontend
+# Frontend (Node / Vite / TypeScript)
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/tsconfig.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# OS & IDE Metadata
+.DS_Store
+desktop.ini
+.vscode/
+.idea/
+
+# Legacy
 transaction_log.csv
 transaction_log.csv.xlsx
 .streamlit/
-frontend/node_modules/
-frontend/dist/
-desktop.ini

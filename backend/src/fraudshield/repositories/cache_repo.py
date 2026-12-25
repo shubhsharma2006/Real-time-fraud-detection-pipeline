@@ -27,6 +27,9 @@ class CacheRepository(Protocol):
     def revoke_jti(self, jti: str, ttl_seconds: int) -> None: ...
     def is_jti_revoked(self, jti: str) -> bool: ...
     def publish_sync(self, topic: str, version_val: str) -> None: ...
+    def track_entity_fanout(self, entity_key: str, account_id: str, window_seconds: int = 300) -> int: ...
+    def publish_live_event(self, seq_id: int, event_id: str, event_type: str, payload: dict[str, Any]) -> None: ...
+    def read_live_events(self, after_seq_id: int, count: int = 50) -> tuple[list[dict[str, Any]], bool]: ...
 
 
 class InMemoryCacheRepository:
@@ -40,6 +43,8 @@ class InMemoryCacheRepository:
         self._velocity: dict[str, deque[float]] = defaultdict(deque)
         self._rate_hits: dict[str, deque[float]] = defaultdict(deque)
         self._revoked_jti: dict[str, float] = {}
+        self._fanout: dict[str, dict[str, float]] = defaultdict(dict)
+        self._live_events: deque[dict[str, Any]] = deque(maxlen=1000)
         self._stream: deque[tuple[str, dict[str, Any]]] = deque()
         self._dlq: list[dict[str, Any]] = []
 
@@ -137,6 +142,34 @@ class InMemoryCacheRepository:
     def publish_sync(self, topic: str, version_val: str) -> None:
         _ = (topic, version_val)
 
+    def track_entity_fanout(self, entity_key: str, account_id: str, window_seconds: int | None = None) -> int:
+        win = window_seconds if window_seconds is not None else self._default_window
+        now = time.monotonic()
+        cutoff = now - win
+        with self._lock:
+            members = self._fanout[entity_key]
+            expired = [k for k, ts in members.items() if ts < cutoff]
+            for k in expired:
+                del members[k]
+            members[account_id] = now
+            return len(members)
+
+    def publish_live_event(self, seq_id: int, event_id: str, event_type: str, payload: dict[str, Any]) -> None:
+        with self._lock:
+            self._live_events.append(
+                {"seq_id": seq_id, "event_id": event_id, "event_type": event_type, "payload": payload}
+            )
+
+    def read_live_events(self, after_seq_id: int, count: int = 50) -> tuple[list[dict[str, Any]], bool]:
+        with self._lock:
+            if not self._live_events:
+                return [], False
+            oldest_seq = self._live_events[0]["seq_id"]
+            if after_seq_id > 0 and after_seq_id < oldest_seq - 1:
+                return [], True
+            events = [e for e in self._live_events if e["seq_id"] > after_seq_id][:count]
+            return events, False
+
 
 # Atomic sliding-window velocity Lua script for Redis
 _VELOCITY_LUA = """
@@ -170,11 +203,30 @@ return 1
 """
 
 
+_FANOUT_LUA = """
+local key = KEYS[1]
+local now = tonumber(ARGV[1])
+local window = tonumber(ARGV[2])
+local member = ARGV[3]
+local max_items = tonumber(ARGV[4])
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now - window)
+redis.call('ZADD', key, now, member)
+local card = redis.call('ZCARD', key)
+if card > max_items then
+    redis.call('ZREMRANGEBYRANK', key, 0, card - max_items - 1)
+    card = max_items
+end
+redis.call('EXPIRE', key, window + 5)
+return card
+"""
+
+
 class RedisCacheRepository:
     """Production Redis implementation using atomic Lua velocity, TTL keys, and Streams + DLQ."""
 
     STREAM_KEY = "stream:fraudshield:audit"
     DLQ_KEY = "stream:fraudshield:audit:dlq"
+    LIVE_EVENTS_KEY = "stream:fraudshield:events"
     SYNC_CHANNEL = "fraudshield:sync"
     GROUP_NAME = "audit-workers"
 
@@ -193,6 +245,7 @@ class RedisCacheRepository:
         self._default_window = default_window
         self._velocity_script = self.client.register_script(_VELOCITY_LUA)
         self._rate_limit_script = self.client.register_script(_RATE_LIMIT_LUA)
+        self._fanout_script = self.client.register_script(_FANOUT_LUA)
         self._ensure_group()
 
     def _ensure_group(self) -> None:
@@ -203,7 +256,8 @@ class RedisCacheRepository:
                 raise
 
     def get_idempotent(self, key: str) -> str | None:
-        return self.client.get(f"idempotency:{key}")
+        val = self.client.get(f"idempotency:{key}")
+        return str(val) if val is not None else None
 
     def set_idempotent(self, key: str, value: str, ttl_seconds: int | None = None) -> None:
         ttl = ttl_seconds if ttl_seconds is not None else self._default_ttl
@@ -221,7 +275,7 @@ class RedisCacheRepository:
         return str(msg_id)
 
     def read_audit_batch(self, count: int = 20) -> list[tuple[str, dict[str, Any]]]:
-        resp = self.client.xreadgroup(
+        resp: Any = self.client.xreadgroup(
             self.GROUP_NAME,
             self.consumer_name,
             {self.STREAM_KEY: ">"},
@@ -231,7 +285,7 @@ class RedisCacheRepository:
         items: list[tuple[str, dict[str, Any]]] = []
         for _stream, messages in resp:
             for msg_id, fields in messages:
-                items.append((msg_id, json.loads(fields["payload"])))
+                items.append((str(msg_id), json.loads(fields["payload"])))
         return items
 
     def ack_audit(self, msg_id: str) -> None:
@@ -245,10 +299,11 @@ class RedisCacheRepository:
         self.ack_audit(msg_id)
 
     def dlq_size(self) -> int:
-        return int(self.client.xlen(self.DLQ_KEY))
+        res: Any = self.client.xlen(self.DLQ_KEY)
+        return int(res)
 
     def read_dlq_batch(self, count: int = 50) -> list[tuple[str, dict[str, Any]]]:
-        entries = self.client.xrange(self.DLQ_KEY, min="-", max="+", count=count)
+        entries: Any = self.client.xrange(self.DLQ_KEY, min="-", max="+", count=count)
         items: list[tuple[str, dict[str, Any]]] = []
         for entry_id, fields in entries:
             raw_payload = fields.get("payload", "{}")
@@ -276,3 +331,46 @@ class RedisCacheRepository:
 
     def publish_sync(self, topic: str, version_val: str) -> None:
         self.client.publish(self.SYNC_CHANNEL, json.dumps({"topic": topic, "version": version_val}))
+
+    def track_entity_fanout(self, entity_key: str, account_id: str, window_seconds: int | None = None) -> int:
+        win = window_seconds if window_seconds is not None else self._default_window
+        now = time.time()
+        count: Any = self._fanout_script(
+            keys=[f"fanout:{entity_key}"],
+            args=[now, win, account_id, 1000],
+        )
+        return int(count)
+
+    def publish_live_event(self, seq_id: int, event_id: str, event_type: str, payload: dict[str, Any]) -> None:
+        self.client.xadd(
+            self.LIVE_EVENTS_KEY,
+            {
+                "seq_id": str(seq_id),
+                "event_id": event_id,
+                "event_type": event_type,
+                "payload": json.dumps(payload),
+            },
+            maxlen=5000,
+            approximate=True,
+        )
+
+    def read_live_events(self, after_seq_id: int, count: int = 50) -> tuple[list[dict[str, Any]], bool]:
+        # Read latest 500 entries from the tail so streams >500 items never stall
+        entries: Any = self.client.xrevrange(self.LIVE_EVENTS_KEY, max="+", min="-", count=500)
+        if not entries:
+            return [], False
+        parsed_all: list[dict[str, Any]] = []
+        for _eid, fields in reversed(entries):
+            parsed_all.append(
+                {
+                    "seq_id": int(fields["seq_id"]),
+                    "event_id": fields["event_id"],
+                    "event_type": fields["event_type"],
+                    "payload": json.loads(fields["payload"]),
+                }
+            )
+        oldest_seq = parsed_all[0]["seq_id"]
+        if after_seq_id > 0 and after_seq_id < oldest_seq - 1:
+            return [], True
+        filtered = [e for e in parsed_all if e["seq_id"] > after_seq_id][:count]
+        return filtered, False

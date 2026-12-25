@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     VELOCITY_WINDOW_SECONDS: int = 300
     IDEMPOTENCY_TTL_SECONDS: int = 86_400
 
+    # Component 2: Alerting & SSE
+    ALERT_COOLDOWN_SECONDS: int = 300
+    TRUSTED_SHARED_IPS: list[str] = ["127.0.0.1"]
+    TRUSTED_SHARED_DEVICES: list[str] = []
+    MAX_SSE_CONNECTIONS: int = 100
+
 
 @lru_cache
 def get_settings() -> Settings:

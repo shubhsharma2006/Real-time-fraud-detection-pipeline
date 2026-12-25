@@ -1,10 +1,12 @@
 import type {
+  FraudAlert,
   FraudRule,
   HealthStatus,
   HybridDetectionResponse,
   MetricsSnapshot,
   ModelCard,
   ModelListResponse,
+  PaginatedAlerts,
   PaginatedTransactions,
   RuleAuditEntry,
   RuleCreatePayload,
@@ -114,6 +116,27 @@ export const apiClient = {
   activateModel: (version: string, token: string) =>
     request<{ status: string; active_version: string }>(
       `/api/v1/models/${encodeURIComponent(version)}/activate`,
+      { method: "POST" },
+      token,
+    ),
+
+  listAlerts: (token: string, severity?: string, statusFilter?: string) => {
+    const params = new URLSearchParams({ limit: "50", offset: "0" });
+    if (severity && severity !== "ALL") params.set("severity", severity);
+    if (statusFilter && statusFilter !== "ALL") params.set("status", statusFilter);
+    return request<PaginatedAlerts>(`/api/v1/alerts?${params.toString()}`, {}, token);
+  },
+
+  acknowledgeAlert: (alertId: string, token: string) =>
+    request<FraudAlert>(
+      `/api/v1/alerts/${encodeURIComponent(alertId)}/ack`,
+      { method: "POST" },
+      token,
+    ),
+
+  resolveAlert: (alertId: string, token: string) =>
+    request<FraudAlert>(
+      `/api/v1/alerts/${encodeURIComponent(alertId)}/resolve`,
       { method: "POST" },
       token,
     ),

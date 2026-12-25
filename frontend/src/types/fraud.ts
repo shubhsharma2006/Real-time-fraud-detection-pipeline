@@ -142,3 +142,38 @@ export interface ModelCard {
   checksums_sha256: Record<string, string>;
   evaluations: Record<string, Record<string, Record<string, unknown>>>;
 }
+
+export type AlertSeverity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type AlertStatus = "OPEN" | "ACKNOWLEDGED" | "RESOLVED";
+
+export interface FraudAlert {
+  alert_id: string;
+  event_id: string;
+  transaction_id: string;
+  alert_type: string;
+  account_id: string;
+  device_id: string;
+  ip_address: string;
+  severity: AlertSeverity;
+  risk_score: number;
+  decision: Decision;
+  reason: string;
+  metadata: Record<string, unknown>;
+  occurrence_count?: number;
+  first_seen_at?: string | null;
+  last_seen_at?: string | null;
+  status: AlertStatus;
+  acknowledged_by: string | null;
+  acknowledged_at: string | null;
+  resolved_by: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaginatedAlerts {
+  items: FraudAlert[];
+  total: number;
+  limit: number;
+  offset: number;
+}

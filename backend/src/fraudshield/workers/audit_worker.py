@@ -9,8 +9,12 @@ from typing import Any
 
 from fraudshield.core.config import get_settings
 from fraudshield.models.base import build_engine, init_db
+from fraudshield.repositories.alert_repo import AlertRepository
 from fraudshield.repositories.cache_repo import CacheRepository, RedisCacheRepository
 from fraudshield.repositories.transaction_repo import TransactionRepository
+from fraudshield.schemas.detection import HybridDetectionResponse
+from fraudshield.schemas.transaction import TransactionRequest
+from fraudshield.services.alert_service import AlertingService
 
 logger = logging.getLogger("fraudshield.worker")
 
@@ -22,12 +26,14 @@ class AuditWorker:
         self,
         cache_repo: CacheRepository,
         transaction_repo: TransactionRepository,
+        alert_service: AlertingService | None = None,
         max_retries: int = 3,
         base_backoff_sec: float = 0.05,
         poll_interval_sec: float = 0.1,
     ) -> None:
         self.cache_repo = cache_repo
         self.transaction_repo = transaction_repo
+        self.alert_service = alert_service
         self.max_retries = max_retries
         self.base_backoff_sec = base_backoff_sec
         self.poll_interval_sec = poll_interval_sec
@@ -46,6 +52,16 @@ class AuditWorker:
         for attempt in range(1, self.max_retries + 1):
             try:
                 self.transaction_repo.save_detection(payload)
+                if self.alert_service is not None and "alert_context" in payload:
+                    ctx = payload["alert_context"]
+                    txn = TransactionRequest.model_validate(ctx["txn"])
+                    resp = HybridDetectionResponse.model_validate(payload)
+                    self.alert_service.evaluate_and_record(
+                        txn=txn,
+                        response=resp,
+                        velocity_count=int(ctx.get("velocity_count", 1)),
+                        velocity_available=bool(ctx.get("velocity_available", True)),
+                    )
                 self.cache_repo.ack_audit(msg_id)
                 return
             except Exception as exc:
@@ -95,12 +111,25 @@ def run_standalone_worker() -> None:
     engine = build_engine(settings)
     session_factory = init_db(engine)
     txn_repo = TransactionRepository(session_factory)
+    alert_repo = AlertRepository(session_factory)
     cache_repo = RedisCacheRepository(
         redis_url=settings.REDIS_URL,
         default_ttl=settings.IDEMPOTENCY_TTL_SECONDS,
         default_window=settings.VELOCITY_WINDOW_SECONDS,
     )
-    worker = AuditWorker(cache_repo=cache_repo, transaction_repo=txn_repo, base_backoff_sec=0.2)
+    alert_svc = AlertingService(
+        alert_repo=alert_repo,
+        cache_repo=cache_repo,
+        cooldown_seconds=settings.ALERT_COOLDOWN_SECONDS,
+        trusted_ips=set(settings.TRUSTED_SHARED_IPS),
+        trusted_devices=set(settings.TRUSTED_SHARED_DEVICES),
+    )
+    worker = AuditWorker(
+        cache_repo=cache_repo,
+        transaction_repo=txn_repo,
+        alert_service=alert_svc,
+        base_backoff_sec=0.2,
+    )
     logger.info("Standalone AuditWorker started (redis=%s)", settings.REDIS_URL)
     try:
         while True:

@@ -40,6 +40,7 @@ class HybridDetectionService:
         transaction_repo: Any | None = None,
         audit_enqueuer: Any | None = None,
         state_repo: Any | None = None,
+        alert_service: Any | None = None,
     ) -> None:
         self.artifacts_dir = artifacts_dir
         self.model_version = model_version
@@ -51,6 +52,7 @@ class HybridDetectionService:
         self.transaction_repo = transaction_repo
         self.audit_enqueuer = audit_enqueuer
         self.state_repo = state_repo
+        self.alert_service = alert_service
 
         self.fusion_config = self._load_fusion_config(artifacts_dir, model_version)
         self._in_memory_idempotency: dict[str, HybridDetectionResponse] = {}
@@ -191,7 +193,27 @@ class HybridDetectionService:
         if txn.idempotency_key:
             self._set_idempotent(txn.idempotency_key, response, degraded_reasons)
 
-        self._persist_or_enqueue_audit(response, device_id=txn.device_id, degraded_reasons=degraded_reasons)
+        response = response.model_copy(
+            update={
+                "degraded": len(degraded_reasons) > 0,
+                "degraded_reasons": degraded_reasons,
+            }
+        )
+        enqueued_async = self._persist_or_enqueue_audit(
+            response,
+            txn=txn,
+            velocity_count=velocity_count,
+            velocity_available=velocity_available,
+            degraded_reasons=degraded_reasons,
+        )
+        if not enqueued_async and self.alert_service is not None:
+            # Synchronous fallback when Redis/queue is unavailable so zero alerts are lost
+            self.alert_service.evaluate_and_record(
+                txn=txn,
+                response=response,
+                velocity_count=velocity_count,
+                velocity_available=velocity_available,
+            )
         response = response.model_copy(
             update={
                 "degraded": len(degraded_reasons) > 0,
@@ -259,9 +281,12 @@ class HybridDetectionService:
     def _persist_or_enqueue_audit(
         self,
         resp: HybridDetectionResponse,
-        device_id: str = "dev_unknown",
+        txn: TransactionRequest | None = None,
+        velocity_count: int = 1,
+        velocity_available: bool = True,
         degraded_reasons: list[str] | None = None,
-    ) -> None:
+    ) -> bool:
+        """Enqueue audit + alert evaluation asynchronously. Returns True if queued async."""
         summary = TransactionSummary(
             transaction_id=resp.transaction_id,
             timestamp=resp.timestamp,
@@ -277,12 +302,20 @@ class HybridDetectionService:
         )
         self._in_memory_history.append(summary)
         payload = resp.model_dump(mode="json")
-        payload["device_id"] = device_id
+        payload["device_id"] = txn.device_id if txn is not None else "dev_unknown"
+        if txn is not None:
+            payload["alert_context"] = {
+                "txn": txn.model_dump(mode="json"),
+                "velocity_count": velocity_count,
+                "velocity_available": velocity_available,
+            }
         if self.audit_enqueuer is not None:
             self.audit_enqueuer.enqueue(payload)
-        elif self.cache_repo is not None:
+            return True
+        if self.cache_repo is not None:
             try:
                 self.cache_repo.enqueue_audit(payload)
+                return True
             except Exception as exc:
                 metrics_registry.record_redis_error()
                 logger.warning("Audit stream enqueue failed, persisting synchronously to DB: %s", exc)
@@ -290,5 +323,7 @@ class HybridDetectionService:
                     degraded_reasons.append("redis_audit_sync_fallback")
                 if self.transaction_repo is not None:
                     self.transaction_repo.save_detection(payload)
-        elif self.transaction_repo is not None:
+                return False
+        if self.transaction_repo is not None:
             self.transaction_repo.save_detection(payload)
+        return False
