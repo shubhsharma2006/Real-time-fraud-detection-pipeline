@@ -12,6 +12,7 @@ from fraudshield.core.security import AuthPrincipal, require_analyst, require_vi
 from fraudshield.schemas.detection import TriggeredRuleDetail
 from fraudshield.schemas.explanation import TransactionExplanationResponse
 from fraudshield.schemas.transaction import TransactionRequest
+from ml.features import FEATURE_ORDER
 
 router = APIRouter(tags=["Explainable AI"])
 
@@ -43,15 +44,26 @@ def explain_historical_transaction(
             detail="Stored transaction has no feature payload available for explanation.",
         )
 
-    feat_df = pd.DataFrame([json.loads(txn.features_json)])
+    feat_dict = json.loads(txn.features_json)
     rules = [TriggeredRuleDetail(**r) for r in json.loads(txn.triggered_rules_json or "[]")]
-    exp = container.explainer_service.explain(
-        transaction_id=txn.transaction_id,
-        features=feat_df,
-        decision=txn.decision,  # type: ignore[arg-type]
-        final_risk_score=txn.final_risk_score,
-        triggered_rules=rules,
-    )
+    if txn.model_version == "raw_payment_v1" or not set(FEATURE_ORDER).issubset(feat_dict.keys()):
+        exp = container.explainer_service.explain_raw(
+            transaction_id=txn.transaction_id,
+            raw_features=feat_dict,
+            decision=txn.decision,  # type: ignore[arg-type]
+            final_risk_score=txn.final_risk_score,
+            triggered_rules=rules,
+            model_version=txn.model_version,
+        )
+    else:
+        feat_df = pd.DataFrame([feat_dict])
+        exp = container.explainer_service.explain(
+            transaction_id=txn.transaction_id,
+            features=feat_df,
+            decision=txn.decision,  # type: ignore[arg-type]
+            final_risk_score=txn.final_risk_score,
+            triggered_rules=rules,
+        )
     container.explanation_repo.save_explanation(exp)
     return exp
 
@@ -62,8 +74,8 @@ def explain_ad_hoc_transaction(
     _principal: AuthPrincipal = Depends(require_analyst),
     container: ServiceContainer = Depends(get_container),
 ) -> TransactionExplanationResponse:
-    """Evaluate and explain an ad-hoc transaction payload (zero DB side effects)."""
-    detection = container.hybrid_service.evaluate(payload)
+    """Evaluate and explain an ad-hoc transaction payload (zero DB/Redis/alert side effects)."""
+    detection = container.hybrid_service.evaluate(payload, dry_run=True)
     feat_df = container.feature_service.build_features(payload)
     return container.explainer_service.explain(
         transaction_id=detection.transaction_id,

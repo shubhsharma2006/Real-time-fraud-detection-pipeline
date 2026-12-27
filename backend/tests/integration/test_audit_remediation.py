@@ -67,7 +67,7 @@ def test_offline_rule_scores_and_zero_day_anomaly_escalation() -> None:
 
 
 def test_detect_raw_payment_endpoint_without_pca(tmp_path) -> None:
-    app = create_app(Settings(db_url=f"sqlite:///{tmp_path / 'raw_detect.db'}"))
+    app = create_app(Settings(LOCAL_DB_PATH=str(tmp_path / "raw_detect.db")))
     with TestClient(app) as client:
         tok = client.post(
             "/api/v1/auth/login",
@@ -93,3 +93,23 @@ def test_detect_raw_payment_endpoint_without_pca(tmp_path) -> None:
         assert body["model_version"] == "raw_payment_v1"
         assert body["decision"] in {"REVIEW", "BLOCK"}
         assert body["amount_usd"] == 7020.0
+
+        # Ensure AuditWorker pre-computes raw explanation instead of routing REVIEW/BLOCK to DLQ
+        txn_id = body["transaction_id"]
+        if app.state.container.audit_worker is not None:
+            app.state.container.audit_worker.process_once()
+        dlq_count = app.state.container.cache_repo.dlq_size() if app.state.container.cache_repo else 0
+        assert dlq_count == 0
+
+        viewer_tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "viewer", "password": "Viewer@FraudShield1"},
+        ).json()["access_token"]
+        exp_res = client.get(
+            f"/api/v1/transactions/{txn_id}/explain",
+            headers={"Authorization": f"Bearer {viewer_tok}"},
+        )
+        assert exp_res.status_code == 200, exp_res.text
+        exp_body = exp_res.json()
+        assert exp_body["model_version"] == "raw_payment_v1"
+        assert len(exp_body["reason_codes"]) >= 1

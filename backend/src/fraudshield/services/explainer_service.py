@@ -189,3 +189,74 @@ class ExplainerService:
             cached=False,
             latency_ms=latency_ms,
         )
+
+    def explain_raw(
+        self,
+        transaction_id: str,
+        raw_features: dict[str, Any],
+        decision: Literal["APPROVE", "REVIEW", "BLOCK"],
+        final_risk_score: float,
+        triggered_rules: list[TriggeredRuleDetail] | None = None,
+        model_version: str = "raw_payment_v1",
+    ) -> TransactionExplanationResponse:
+        """Explain a raw_payment_v1 transaction using behavioral and rule factors (non-PCA)."""
+        t0 = time.perf_counter()
+        amount_usd = float(raw_features.get("amount_usd", 0.0))
+        is_night = float(raw_features.get("is_night_utc", 0.0)) == 1.0
+        tx_cnt = float(raw_features.get("acct_tx_count_5m", 1.0))
+        pm_risk = float(raw_features.get("payment_method_risk", 0.25))
+
+        raw_weights: list[tuple[str, float, float]] = [
+            ("payment_method_risk", pm_risk, 0.35 * pm_risk),
+            ("amount_usd", amount_usd, 0.20 if amount_usd > 5000.0 else 0.0),
+            ("is_night_utc", float(raw_features.get("is_night_utc", 0.0)), 0.25 if (is_night and amount_usd > 1500.0) else 0.0),
+            ("acct_tx_count_5m", tx_cnt, 0.30 if tx_cnt >= 5.0 else 0.0),
+            ("utc_hour", float(raw_features.get("utc_hour", 0.0)), 0.0),
+            ("is_weekend", float(raw_features.get("is_weekend", 0.0)), 0.0),
+            ("customer_tier_code", float(raw_features.get("customer_tier_code", 0.0)), 0.0),
+        ]
+        contribs = [
+            FeatureContribution(
+                feature=name,
+                value=round(val, 4),
+                shap_value=round(contrib, 6),
+                direction="INCREASES_RISK" if contrib >= 0 else "DECREASES_RISK",
+            )
+            for name, val, contrib in raw_weights
+        ]
+        contribs.sort(key=lambda c: abs(c.shap_value), reverse=True)
+
+        reasons: list[str] = []
+        if pm_risk >= 0.5:
+            reasons.append(f"Elevated payment_method_risk ({pm_risk:.2f}) contributed to behavioral risk")
+        if amount_usd > 5000.0:
+            reasons.append(f"High transaction amount (${amount_usd:,.2f} USD) increased risk")
+        if is_night and amount_usd > 1500.0:
+            reasons.append(f"Off-hours UTC transaction ({int(raw_features.get('utc_hour', 0)):02d}:00 UTC) with high amount")
+        if tx_cnt >= 5.0:
+            reasons.append(f"Velocity spike: {int(tx_cnt)} transactions in 5m window")
+        for r in triggered_rules or []:
+            reasons.append(f"Rule {r.rule_id}: {r.reason}")
+        if not reasons:
+            reasons.append("Raw payment attributes align with baseline risk profile.")
+
+        anomaly_drivers = [
+            AnomalyDriver(feature="amount_usd", value=round(amount_usd, 2), deviation_z=round(amount_usd / 1000.0, 3)),
+            AnomalyDriver(feature="acct_tx_count_5m", value=round(tx_cnt, 1), deviation_z=round(max(0.0, tx_cnt - 1.0), 3)),
+        ]
+
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+        return TransactionExplanationResponse(
+            transaction_id=transaction_id,
+            decision=decision,
+            final_risk_score=final_risk_score,
+            base_value=0.0,
+            explainer_type="heuristic_fallback",
+            top_features=contribs,
+            anomaly_drivers=anomaly_drivers,
+            reason_codes=reasons,
+            triggered_rules=triggered_rules or [],
+            model_version=model_version,
+            cached=False,
+            latency_ms=latency_ms,
+        )

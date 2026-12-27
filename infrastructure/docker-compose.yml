@@ -56,10 +56,11 @@ services:
       context: ..
       dockerfile: infrastructure/Dockerfile.worker
     environment:
-      APP_ENV: production
+      APP_ENV: ${APP_ENV:-development}
       LOCAL_MODE: "false"
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-fraudshield}:${POSTGRES_PASSWORD:-fraudshield}@postgres:5432/${POSTGRES_DB:-fraudshield}
       REDIS_URL: redis://redis:6379/0
+      ACTIVE_MODEL_VERSION: ${ACTIVE_MODEL_VERSION:-v1.0.0}
     depends_on:
       postgres:
         condition: service_healthy

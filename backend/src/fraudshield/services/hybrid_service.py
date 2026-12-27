@@ -111,23 +111,32 @@ class HybridDetectionService:
         if remote_model != self.model_version and (self.artifacts_dir / remote_model).exists():
             self.switch_model_version(remote_model, verify_integrity=True, persist_state=False)
 
-    def evaluate(self, txn: TransactionRequest) -> HybridDetectionResponse:
+    def evaluate(self, txn: TransactionRequest, dry_run: bool = False) -> HybridDetectionResponse:
         start = time.perf_counter()
         self.sync_model_if_stale()
         degraded_reasons: list[str] = []
 
         # 1. Idempotency check (Redis/cache first, DB fallback if cache fails)
-        if txn.idempotency_key:
+        if not dry_run and txn.idempotency_key:
             cached = self._get_idempotent(txn.idempotency_key, degraded_reasons)
             if cached is not None:
-                return cached.model_copy(update={"idempotent_replay": True})
+                return cached.model_copy(
+                    update={
+                        "idempotent_replay": True,
+                        "degraded": cached.degraded or len(degraded_reasons) > 0,
+                        "degraded_reasons": list(dict.fromkeys([*cached.degraded_reasons, *degraded_reasons])),
+                    }
+                )
 
         # 2. Build features & velocity context with explicit fallback policy
         amount_usd = self.feature_service.compute_amount_usd(txn)
         features = self.feature_service.build_features(txn)
-        velocity_count, velocity_available = self._record_and_get_velocity(
-            txn.account_id, txn.device_id, degraded_reasons
-        )
+        if dry_run:
+            velocity_count, velocity_available = 1, False
+        else:
+            velocity_count, velocity_available = self._record_and_get_velocity(
+                txn.account_id, txn.device_id, degraded_reasons
+            )
 
         # 3. Evaluate all 3 independent engines
         s_score = self.supervised_service.predict_score(features)
@@ -205,6 +214,9 @@ class HybridDetectionService:
             degraded=len(degraded_reasons) > 0,
             degraded_reasons=degraded_reasons,
         )
+
+        if dry_run:
+            return response
 
         # 6. Cache idempotency, persist/enqueue audit durably, record metrics
         if txn.idempotency_key:
@@ -352,6 +364,7 @@ class HybridDetectionService:
     def evaluate_raw(self, raw_txn: RawPaymentRequest) -> HybridDetectionResponse:
         """Evaluate a raw payment-gateway transaction (ML-02 & ML-09) without PCA V1..V28."""
         start = time.perf_counter()
+        self.sync_model_if_stale()
         degraded_reasons: list[str] = []
 
         if raw_txn.idempotency_key:

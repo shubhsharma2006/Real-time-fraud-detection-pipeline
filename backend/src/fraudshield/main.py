@@ -38,7 +38,7 @@ def create_app(
             app.state.container.audit_worker.start()
         app.state.container.outbox_publisher.start()
         app.state.container.sse_broadcaster.ensure_started()
-        logger.info("FraudShield AI API started (version=%s, local_mode=%s)", cfg.APP_VERSION, cfg.APP_VERSION)
+        logger.info("FraudShield AI API started (version=%s, local_mode=%s)", cfg.APP_VERSION, cfg.LOCAL_MODE)
         yield
         await app.state.container.sse_broadcaster.stop()
         app.state.container.outbox_publisher.stop(drain=True)
@@ -49,7 +49,7 @@ def create_app(
     app = FastAPI(
         title=cfg.APP_NAME,
         version=cfg.APP_VERSION,
-        description="Enterprise Hybrid Financial Fraud Detection Platform (Component 1)",
+        description="Enterprise Hybrid Financial Fraud Detection Platform (Components 1–3)",
         lifespan=lifespan,
     )
 

@@ -19,6 +19,7 @@ from fraudshield.schemas.detection import HybridDetectionResponse
 from fraudshield.schemas.transaction import TransactionRequest
 from fraudshield.services.alert_service import AlertingService
 from fraudshield.services.explainer_service import ExplainerService
+from ml.features import FEATURE_ORDER
 
 logger = logging.getLogger("fraudshield.worker")
 
@@ -77,14 +78,25 @@ class AuditWorker:
                     and "features" in payload
                 ):
                     resp_obj = HybridDetectionResponse.model_validate(payload)
-                    feat_df = pd.DataFrame([payload["features"]])
-                    exp = self.explainer_service.explain(
-                        transaction_id=resp_obj.transaction_id,
-                        features=feat_df,
-                        decision=resp_obj.decision,
-                        final_risk_score=resp_obj.final_risk_score,
-                        triggered_rules=resp_obj.pillars.triggered_rules,
-                    )
+                    feat_dict = payload["features"]
+                    if resp_obj.model_version == "raw_payment_v1" or not set(FEATURE_ORDER).issubset(feat_dict.keys()):
+                        exp = self.explainer_service.explain_raw(
+                            transaction_id=resp_obj.transaction_id,
+                            raw_features=feat_dict,
+                            decision=resp_obj.decision,
+                            final_risk_score=resp_obj.final_risk_score,
+                            triggered_rules=resp_obj.pillars.triggered_rules,
+                            model_version=resp_obj.model_version,
+                        )
+                    else:
+                        feat_df = pd.DataFrame([feat_dict])
+                        exp = self.explainer_service.explain(
+                            transaction_id=resp_obj.transaction_id,
+                            features=feat_df,
+                            decision=resp_obj.decision,
+                            final_risk_score=resp_obj.final_risk_score,
+                            triggered_rules=resp_obj.pillars.triggered_rules,
+                        )
                     self.explanation_repo.save_explanation(exp)
                 self.cache_repo.ack_audit(msg_id)
                 return

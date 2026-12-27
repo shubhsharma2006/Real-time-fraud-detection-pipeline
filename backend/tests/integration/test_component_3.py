@@ -68,7 +68,7 @@ def test_shap_ad_hoc_and_historical_cached_explain(tmp_path: Path) -> None:
             == 403
         )
 
-        # 2. Analyst calls POST /api/v1/explain
+        # 2. Analyst calls POST /api/v1/explain (must have zero DB/alert side effects)
         exp_resp = client.post("/api/v1/explain", json=_known_fraud_payload(), headers=analyst_h)
         assert exp_resp.status_code == 200, exp_resp.text
         body = exp_resp.json()
@@ -76,6 +76,15 @@ def test_shap_ad_hoc_and_historical_cached_explain(tmp_path: Path) -> None:
         assert len(body["top_features"]) == 10
         assert len(body["reason_codes"]) >= 1
         assert len(body["anomaly_drivers"]) == 5
+
+        if app.state.container.audit_worker is not None:
+            app.state.container.audit_worker.process_once()
+        txns_before = client.get("/api/v1/transactions", headers=viewer_h)
+        assert txns_before.status_code == 200
+        assert txns_before.json()["total"] == 0
+        alerts_before = client.get("/api/v1/alerts", headers=viewer_h)
+        assert alerts_before.status_code == 200
+        assert alerts_before.json()["total"] == 0
 
         # 3. Score a transaction via /detect and verify GET /transactions/{id}/explain works & caches
         det = client.post(
