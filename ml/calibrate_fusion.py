@@ -77,10 +77,10 @@ def calibrate_fusion_weights(
     best_anom_t = 0.85
     best_anom_scale = 0.80
 
-    for ws in (0.45, 0.50, 0.55, 0.60, 0.65, 0.70):
+    for ws in (0.45, 0.55, 0.65, 0.70, 0.75, 0.80):
         wa = round(0.80 - ws, 2)
-        for anom_t in (0.80, 0.85, 0.90, 0.96):
-            for anom_scale in (0.72, 0.80, 0.85):
+        for anom_t in (0.85, 0.90, 0.96, 0.99):
+            for anom_scale in (0.0, 0.72, 0.80):
                 fused = compute_hybrid_scores(
                     s_val,
                     a_val,
@@ -91,7 +91,7 @@ def calibrate_fusion_weights(
                     anomaly_escalation_threshold=anom_t,
                     anomaly_escalation_scale=anom_scale,
                 )
-                for bt in (0.55, 0.60, 0.65, 0.70, 0.75, 0.80):
+                for bt in (0.35, 0.45, 0.55, 0.65, 0.70, 0.75):
                     preds = (fused >= bt).astype(int)
                     fn = int(((y_arr == 1) & (preds == 0)).sum())
                     fp = int(((y_arr == 0) & (preds == 1)).sum())
@@ -104,7 +104,7 @@ def calibrate_fusion_weights(
                         best_anom_t = anom_t
                         best_anom_scale = anom_scale
 
-    review_t = round(max(0.20, min(0.35, best_block_t * 0.45)), 2)
+    review_t = round(max(0.15, min(0.35, best_block_t * 0.45)), 2)
     return FusionConfig(
         w_supervised=best_ws,
         w_anomaly=best_wa,

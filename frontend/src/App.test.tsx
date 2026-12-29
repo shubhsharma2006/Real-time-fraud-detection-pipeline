@@ -4,7 +4,9 @@ import App from "./App";
 import { RiskGauge } from "./components/RiskGauge";
 import { ShapWaterfall } from "./components/ShapWaterfall";
 import { GraphExplorer } from "./pages/GraphExplorer";
+import { InvestigationCentre } from "./pages/InvestigationCentre";
 import { LiveMonitor } from "./pages/LiveMonitor";
+import { ModelAnalytics } from "./pages/ModelAnalytics";
 
 describe("FraudShield Frontend", () => {
   beforeEach(() => {
@@ -168,5 +170,120 @@ describe("FraudShield Frontend", () => {
     render(<GraphExplorer apiKey="jwt.viewer" />);
     expect(await screen.findByText(/device:dev_ring_1/i)).toBeInTheDocument();
     expect(screen.getByText(/3 accounts/i)).toBeInTheDocument();
+  });
+
+  it("renders InvestigationCentre and hides New Case for viewer", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (String(url).includes("/summary")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                total: 1,
+                by_status: { OPEN: 1, IN_REVIEW: 0, ESCALATED: 0, CLOSED: 0 },
+                by_disposition: { CONFIRMED_FRAUD: 0, FALSE_POSITIVE: 0, INCONCLUSIVE: 0 },
+              }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              items: [
+                {
+                  case_id: "case_1",
+                  title: "Ring Investigation",
+                  account_id: "acct_1",
+                  priority: "HIGH",
+                  status: "OPEN",
+                  assigned_to: null,
+                  disposition: null,
+                  summary: "",
+                  created_by: "analyst",
+                  created_at: new Date().toISOString(),
+                  updated_at: new Date().toISOString(),
+                  closed_by: null,
+                  closed_at: null,
+                },
+              ],
+              total: 1,
+              limit: 50,
+              offset: 0,
+            }),
+        });
+      }),
+    );
+
+    render(<InvestigationCentre apiKey="jwt.viewer" role="viewer" />);
+    expect(await screen.findByText("Ring Investigation")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /New Case/i })).not.toBeInTheDocument();
+  });
+
+  it("renders ModelAnalytics with PSI drift and Component 5 feedback counts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        const u = String(url);
+        if (u.includes("/api/v1/models/active")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                model_version: "v1.0.0",
+                created_at: new Date().toISOString(),
+                trained_on: "PUBLIC",
+                schema_hash: "abc123",
+                feature_count: 35,
+                fusion_config: {},
+                checksums_sha256: {},
+                evaluations: {},
+              }),
+          });
+        }
+        if (u.includes("/drift")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                overall_status: "STABLE",
+                max_psi: 0.032,
+                n_samples: 120,
+                features: { amount_usd: { psi: 0.032, status: "STABLE" } },
+              }),
+          });
+        }
+        if (u.includes("/cases/summary")) {
+          return Promise.resolve({
+            ok: true,
+            status: 200,
+            json: () =>
+              Promise.resolve({
+                total: 4,
+                by_status: { OPEN: 1, IN_REVIEW: 0, ESCALATED: 0, CLOSED: 3 },
+                by_disposition: { CONFIRMED_FRAUD: 2, FALSE_POSITIVE: 1, INCONCLUSIVE: 0 },
+              }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () =>
+            Promise.resolve({
+              active_version: "v1.0.0",
+              versions: [{ version: "v1.0.0", is_active: true, trained_on: "PUBLIC", created_at: "", schema_hash: "abc" }],
+            }),
+        });
+      }),
+    );
+
+    render(<ModelAnalytics apiKey="jwt.viewer" role="viewer" />);
+    expect(await screen.findByText(/STABLE \(max PSI 0\.032\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Confirmed Fraud/i)).toBeInTheDocument();
   });
 });

@@ -1,4 +1,9 @@
 import type {
+  CaseDetail,
+  CaseDisposition,
+  CaseMetrics,
+  CasePriority,
+  CaseSummary,
   EntityGraphResponse,
   EntityType,
   FraudAlert,
@@ -8,6 +13,8 @@ import type {
   HybridDetectionResponse,
   MetricsSnapshot,
   ModelCard,
+  ModelCompareResult,
+  ModelDriftReport,
   ModelListResponse,
   PaginatedAlerts,
   PaginatedTransactions,
@@ -168,4 +175,62 @@ export const apiClient = {
 
   listFraudRings: (limit = 20, token: string) =>
     request<FraudRingSummary[]>(`/api/v1/graph/rings?limit=${limit}`, {}, token),
+
+  listCases: (statusFilter: string | undefined, token: string) => {
+    const params = new URLSearchParams({ limit: "50", offset: "0" });
+    if (statusFilter) params.set("status", statusFilter);
+    return request<{ items: CaseSummary[]; total: number; limit: number; offset: number }>(
+      `/api/v1/cases?${params.toString()}`,
+      {},
+      token,
+    );
+  },
+
+  getCaseSummary: (token: string) => request<CaseMetrics>("/api/v1/cases/summary", {}, token),
+
+  getCaseDetail: (caseId: string, token: string) =>
+    request<CaseDetail>(`/api/v1/cases/${encodeURIComponent(caseId)}`, {}, token),
+
+  createCase: (
+    payload: { title: string; account_id: string; priority: CasePriority; alert_ids?: string[]; transaction_ids?: string[] },
+    token: string,
+  ) => request<CaseDetail>("/api/v1/cases", { method: "POST", body: JSON.stringify(payload) }, token),
+
+  assignCase: (caseId: string, assigned_to: string, token: string) =>
+    request<CaseDetail>(
+      `/api/v1/cases/${encodeURIComponent(caseId)}/assign`,
+      { method: "POST", body: JSON.stringify({ assigned_to }) },
+      token,
+    ),
+
+  updateCaseStatus: (caseId: string, status: "IN_REVIEW" | "ESCALATED", token: string) =>
+    request<CaseDetail>(
+      `/api/v1/cases/${encodeURIComponent(caseId)}/status`,
+      { method: "POST", body: JSON.stringify({ status }) },
+      token,
+    ),
+
+  addCaseNote: (caseId: string, body: string, token: string) =>
+    request<CaseDetail>(
+      `/api/v1/cases/${encodeURIComponent(caseId)}/notes`,
+      { method: "POST", body: JSON.stringify({ body }) },
+      token,
+    ),
+
+  closeCase: (caseId: string, disposition: CaseDisposition, token: string) =>
+    request<CaseDetail>(
+      `/api/v1/cases/${encodeURIComponent(caseId)}/close`,
+      { method: "POST", body: JSON.stringify({ disposition }) },
+      token,
+    ),
+
+  getModelDrift: (version: string, token: string) =>
+    request<ModelDriftReport>(`/api/v1/models/${encodeURIComponent(version)}/drift`, {}, token),
+
+  compareModels: (champion: string, challenger: string, token: string) =>
+    request<ModelCompareResult>(
+      `/api/v1/models/compare?champion=${encodeURIComponent(champion)}&challenger=${encodeURIComponent(challenger)}`,
+      {},
+      token,
+    ),
 };

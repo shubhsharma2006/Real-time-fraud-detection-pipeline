@@ -246,3 +246,57 @@ export interface FraudRingSummary {
   sample_accounts: string[];
   last_seen_at: string;
 }
+
+export type CasePriority = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
+export type CaseStatus = "OPEN" | "IN_REVIEW" | "ESCALATED" | "CLOSED";
+export type CaseDisposition = "CONFIRMED_FRAUD" | "FALSE_POSITIVE" | "INCONCLUSIVE";
+
+export interface CaseSummary {
+  case_id: string;
+  title: string;
+  account_id: string;
+  priority: CasePriority;
+  status: CaseStatus;
+  assigned_to: string | null;
+  disposition: CaseDisposition | null;
+  summary: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  closed_by: string | null;
+  closed_at: string | null;
+}
+
+export interface CaseDetail extends CaseSummary {
+  links: Array<{ id: number; alert_id: string | null; transaction_id: string | null; added_by: string; added_at: string }>;
+  notes: Array<{ note_id: string; author: string; body: string; created_at: string }>;
+  audit_log: Array<{ audit_id: string; actor: string; action: string; details: Record<string, unknown>; created_at: string }>;
+}
+
+export interface CaseMetrics {
+  total: number;
+  by_status: Record<string, number>;
+  by_disposition: Record<string, number>;
+}
+
+export interface FeatureDriftItem {
+  psi: number;
+  status: "STABLE" | "WARNING" | "CRITICAL";
+}
+
+export interface ModelDriftReport {
+  overall_status: "STABLE" | "WARNING" | "CRITICAL" | "NO_DATA";
+  max_psi: number;
+  n_samples: number;
+  features: Record<string, FeatureDriftItem>;
+}
+
+export interface ModelCompareResult {
+  champion: string;
+  challenger: string;
+  promote: boolean;
+  pr_auc_delta: number;
+  roc_auc_delta: number;
+  block_fpr_delta: number;
+  reasons: string[];
+}

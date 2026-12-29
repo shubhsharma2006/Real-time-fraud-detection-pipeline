@@ -1,0 +1,16 @@
+[
+  "amount_usd",
+  "log_amount_usd",
+  "utc_hour",
+  "is_night_utc",
+  "is_weekend",
+  "acct_tx_count_5m",
+  "device_distinct_accounts_1h",
+  "ip_distinct_accounts_1h",
+  "payment_method_risk",
+  "customer_tier_code",
+  "amount_to_balance_ratio",
+  "balance_zeroed_out",
+  "amount_to_orig_avg_ratio",
+  "is_new_recipient"
+]

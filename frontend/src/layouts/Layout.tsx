@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   Activity,
+  Briefcase,
   Cpu,
   FlaskConical,
   LogOut,
@@ -10,7 +11,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 
-export type NavTab = "monitor" | "tester" | "rules" | "explorer" | "graph" | "models";
+export type NavTab = "monitor" | "tester" | "rules" | "explorer" | "graph" | "cases" | "models";
 
 interface LayoutProps {
   activeTab: NavTab;
@@ -29,6 +30,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Activity; minRo
   { id: "rules", label: "Rule Admin", icon: SlidersHorizontal },
   { id: "explorer", label: "Transaction Explorer", icon: Search },
   { id: "graph", label: "Graph Explorer", icon: Network },
+  { id: "cases", label: "Investigation Centre", icon: Briefcase },
   { id: "models", label: "Model Analytics", icon: Cpu },
 ];
 

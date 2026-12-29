@@ -113,3 +113,18 @@ def test_detect_raw_payment_endpoint_without_pca(tmp_path) -> None:
         exp_body = exp_res.json()
         assert exp_body["model_version"] == "raw_payment_v1"
         assert len(exp_body["reason_codes"]) >= 1
+
+        # MLOps drift & challenger comparison routes
+        drift_res = client.get(
+            "/api/v1/models/raw_payment_v1/drift",
+            headers={"Authorization": f"Bearer {viewer_tok}"},
+        )
+        assert drift_res.status_code == 200, drift_res.text
+        assert drift_res.json()["overall_status"] in {"STABLE", "WARNING", "CRITICAL", "NO_DATA"}
+
+        cmp_res = client.get(
+            "/api/v1/models/compare?champion=v1.0.0&challenger=raw_payment_v1",
+            headers={"Authorization": f"Bearer {viewer_tok}"},
+        )
+        assert cmp_res.status_code == 200, cmp_res.text
+        assert "promote" in cmp_res.json()

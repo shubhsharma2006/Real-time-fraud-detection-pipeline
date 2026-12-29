@@ -14,6 +14,7 @@ from fraudshield.repositories.cache_repo import (
     InMemoryCacheRepository,
     RedisCacheRepository,
 )
+from fraudshield.repositories.case_repo import CaseRepository
 from fraudshield.repositories.explanation_repo import ExplanationRepository
 from fraudshield.repositories.graph_repo import GraphRepository
 from fraudshield.repositories.rule_repo import RuleRepository
@@ -45,6 +46,7 @@ class ServiceContainer:
     state_repo: SystemStateRepository
     user_repo: UserRepository
     alert_repo: AlertRepository
+    case_repo: CaseRepository
     explanation_repo: ExplanationRepository
     graph_repo: GraphRepository
     feature_service: FeatureEngineeringService
@@ -72,6 +74,7 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
     user_repo = UserRepository(session_factory)
     user_repo.seed_bootstrap_users(cfg)
     alert_repo = AlertRepository(session_factory)
+    case_repo = CaseRepository(session_factory)
     explanation_repo = ExplanationRepository(session_factory)
     graph_repo = GraphRepository(session_factory)
 
@@ -157,6 +160,7 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         state_repo=state_repo,
         user_repo=user_repo,
         alert_repo=alert_repo,
+        case_repo=case_repo,
         explanation_repo=explanation_repo,
         graph_repo=graph_repo,
         feature_service=feature_svc,

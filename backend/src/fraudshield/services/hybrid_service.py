@@ -21,6 +21,7 @@ from fraudshield.services.anomaly_service import AnomalyDetectionService
 from fraudshield.services.feature_service import FeatureEngineeringService
 from fraudshield.services.rule_service import RuleEngineService
 from fraudshield.services.supervised_service import SupervisedMLService
+import joblib
 from ml.calibrate_fusion import compute_hybrid_scores
 from ml.raw_features import transform_raw_payment_features
 
@@ -59,8 +60,28 @@ class HybridDetectionService:
         self.graph_service = graph_service
 
         self.fusion_config = self._load_fusion_config(artifacts_dir, model_version)
+        self._raw_sup_model: Any = None
+        self._raw_anom_bundle: Any = None
+        self._raw_fusion_config: dict[str, float] | None = None
+        self._load_raw_models_if_present(artifacts_dir)
         self._in_memory_idempotency: dict[str, HybridDetectionResponse] = {}
         self._in_memory_history: list[TransactionSummary] = []
+
+    def _load_raw_models_if_present(self, artifacts_dir: Path, raw_version: str = "raw_payment_v1") -> None:
+        raw_dir = artifacts_dir / raw_version
+        sup_path = raw_dir / "supervised_ensemble.joblib"
+        anom_path = raw_dir / "anomaly_detector.joblib"
+        if sup_path.exists() and anom_path.exists():
+            try:
+                self._raw_sup_model = joblib.load(sup_path)
+                self._raw_anom_bundle = joblib.load(anom_path)
+                self._raw_fusion_config = self._load_fusion_config(artifacts_dir, raw_version)
+                logger.info("Loaded trained raw-payment ML models from %s", raw_dir)
+            except Exception as exc:
+                logger.warning("Failed to load raw-payment ML models (%s); using behavioral fallback", exc)
+                self._raw_sup_model = None
+                self._raw_anom_bundle = None
+                self._raw_fusion_config = None
 
     def _load_fusion_config(self, artifacts_dir: Path, model_version: str) -> dict[str, float]:
         cfg_path = artifacts_dir / model_version / "fusion_config.json"
@@ -408,14 +429,26 @@ class HybridDetectionService:
         amount_usd = float(row["amount_usd"])
         utc_hour = int(row["utc_hour"])
 
-        # Behavioral risk score from raw payment features until raw-payment ML model is trained
-        behavioral_risk = min(
-            1.0,
-            0.35 * float(row["payment_method_risk"])
-            + (0.25 if row["is_night_utc"] == 1.0 and amount_usd > 1500.0 else 0.0)
-            + (0.30 if velocity_available and velocity_count >= 5 else 0.0)
-            + (0.20 if amount_usd > 5000.0 else 0.0),
-        )
+        # Use trained raw_payment_v1 ML models when available; fall back to behavioral heuristic otherwise
+        raw_supervised = 0.0
+        raw_anomaly = 0.0
+        used_ml = False
+        if self._raw_sup_model is not None and self._raw_anom_bundle is not None:
+            try:
+                raw_supervised = float(self._raw_sup_model.predict_proba(raw_df)[0, 1])
+                raw_anomaly = float(self._raw_anom_bundle.score_samples(raw_df)[0])
+                used_ml = True
+            except Exception as exc:
+                logger.warning("raw_payment_v1 inference failed; falling back to behavioral risk: %s", exc)
+
+        if not used_ml:
+            raw_supervised = min(
+                1.0,
+                0.35 * float(row["payment_method_risk"])
+                + (0.25 if row["is_night_utc"] == 1.0 and amount_usd > 1500.0 else 0.0)
+                + (0.30 if velocity_available and velocity_count >= 5 else 0.0)
+                + (0.20 if amount_usd > 5000.0 else 0.0),
+            )
 
         # Build a proxy TransactionRequest only for RuleEngineService deterministic checks
         proxy_txn = TransactionRequest(
@@ -438,7 +471,25 @@ class HybridDetectionService:
             velocity_available=velocity_available,
         )
 
-        final_score = float(min(1.0, max(0.0, 0.50 * behavioral_risk + 0.50 * rule_res.rule_score)))
+        if used_ml and self._raw_fusion_config is not None:
+            cfg_r = self._raw_fusion_config
+            w_s_r, w_a_r, w_e_r = cfg_r["w_supervised"], cfg_r["w_anomaly"], cfg_r["w_rule"]
+            final_score = float(
+                compute_hybrid_scores(
+                    raw_supervised,
+                    raw_anomaly,
+                    rule_res.rule_score,
+                    w_supervised=w_s_r,
+                    w_anomaly=w_a_r,
+                    w_rule=w_e_r,
+                    anomaly_escalation_threshold=cfg_r["anomaly_escalation_threshold"],
+                    anomaly_escalation_scale=cfg_r["anomaly_escalation_scale"],
+                )
+            )
+            pillars_weights = {"supervised": w_s_r, "anomaly": w_a_r, "rule": w_e_r}
+        else:
+            final_score = float(min(1.0, max(0.0, 0.50 * raw_supervised + 0.50 * rule_res.rule_score)))
+            pillars_weights = {"supervised": 0.50, "anomaly": 0.0, "rule": 0.50}
         graph_score = 0.0
         graph_ring_detected = False
         if self.graph_service is not None:
@@ -478,10 +529,10 @@ class HybridDetectionService:
             currency=raw_txn.currency,
             account_id=raw_txn.account_id,
             pillars=PillarBreakdown(
-                supervised_score=round(behavioral_risk, 6),
-                anomaly_score=0.0,
+                supervised_score=round(raw_supervised, 6),
+                anomaly_score=round(raw_anomaly, 6),
                 rule_score=round(rule_res.rule_score, 6),
-                weights={"supervised": 0.50, "anomaly": 0.0, "rule": 0.50},
+                weights=pillars_weights,
                 triggered_rules=rule_res.triggered_rules,
                 override_applied=override_applied,
                 velocity_available=velocity_available,

@@ -1,0 +1,205 @@
+{
+  "model_version": "raw_payment_ablation",
+  "feature_contract": "RAW_PAYMENT_V1",
+  "created_at": "2026-12-29T18:43:42.218875+00:00",
+  "trained_on": "PAYSIM_PUBLIC",
+  "data_audit": {
+    "rows": 6362620,
+    "fraud_count": 8213,
+    "fraud_rate": 0.001291
+  },
+  "schema_hash": "62807f57cc0f566a",
+  "feature_count": 14,
+  "fusion_config": {
+    "w_supervised": 0.65,
+    "w_anomaly": 0.15,
+    "w_rule": 0.2,
+    "review_threshold": 0.2,
+    "block_threshold": 0.45,
+    "calibration_source": "PAYSIM_PUBLIC",
+    "anomaly_escalation_threshold": 0.85,
+    "anomaly_escalation_scale": 0.0
+  },
+  "checksums_sha256": {
+    "supervised_ensemble.joblib": "b656ca3c0b8927c13426ec246d1b301b8bc6d710801776d1753a18479eeecec5",
+    "anomaly_detector.joblib": "26a1a1410364003189018992f9511eda891d9f7a63f5f47c3ef326380bfa63db",
+    "fusion_config.json": "634d5e2b60b41a5ea212c3af1b35f506b83d614f148ca5c028cb7fa738cc626b",
+    "feature_order.json": "3daefcd3a2f852f42eee47643a689591ac54187f30017d5e7df4dbfe906988cc",
+    "baseline_histograms.json": "a06ffe5b6257f9f7ff156808b15ddf7b95b28f9bce8a6247ad533704f20a089f"
+  },
+  "evaluations": {
+    "raw_payment_metrics": {
+      "logistic_baseline": {
+        "data_source": "PAYSIM_PUBLIC",
+        "n_samples": 954393,
+        "n_fraud": 4008,
+        "fraud_rate": 0.00419952786745083,
+        "roc_auc": 0.92521,
+        "pr_auc": 0.15969,
+        "brier_score": 0.1164,
+        "ece": 0.21773,
+        "recall_at_top_1pct_capacity": 0.31687,
+        "recall_at_top_5pct_capacity": 0.61776,
+        "at_review_threshold": {
+          "threshold": 0.2,
+          "precision": 0.010248970913242488,
+          "recall": 0.9765469061876247,
+          "f1": 0.0202850479398808,
+          "fpr": 0.3977104015740989,
+          "tp": 3914,
+          "fp": 377978,
+          "fn": 94,
+          "tn": 572407
+        },
+        "at_block_threshold": {
+          "threshold": 0.45,
+          "precision": 0.019178946319977422,
+          "recall": 0.8647704590818364,
+          "f1": 0.03752564595321745,
+          "fpr": 0.18650652104147267,
+          "tp": 3466,
+          "fp": 177253,
+          "fn": 542,
+          "tn": 773132
+        }
+      },
+      "supervised_only": {
+        "data_source": "PAYSIM_PUBLIC",
+        "n_samples": 954393,
+        "n_fraud": 4008,
+        "fraud_rate": 0.00419952786745083,
+        "roc_auc": 0.96894,
+        "pr_auc": 0.46528,
+        "brier_score": 0.00474,
+        "ece": 0.00863,
+        "recall_at_top_1pct_capacity": 0.64197,
+        "recall_at_top_5pct_capacity": 0.86103,
+        "at_review_threshold": {
+          "threshold": 0.2,
+          "precision": 0.19821034567295906,
+          "recall": 0.8068862275449101,
+          "f1": 0.3182444400708522,
+          "fpr": 0.013764947889539502,
+          "tp": 3234,
+          "fp": 13082,
+          "fn": 774,
+          "tn": 937303
+        },
+        "at_block_threshold": {
+          "threshold": 0.45,
+          "precision": 0.2608395061728395,
+          "recall": 0.6589321357285429,
+          "f1": 0.3737352296044718,
+          "fpr": 0.007874703409670818,
+          "tp": 2641,
+          "fp": 7484,
+          "fn": 1367,
+          "tn": 942901
+        }
+      },
+      "anomaly_only": {
+        "data_source": "PAYSIM_PUBLIC",
+        "n_samples": 954393,
+        "n_fraud": 4008,
+        "fraud_rate": 0.00419952786745083,
+        "roc_auc": 0.86482,
+        "pr_auc": 0.03725,
+        "brier_score": 0.08683,
+        "ece": 0.21199,
+        "recall_at_top_1pct_capacity": 0.15644,
+        "recall_at_top_5pct_capacity": 0.43688,
+        "at_review_threshold": {
+          "threshold": 0.2,
+          "precision": 0.009883305227655986,
+          "recall": 0.9139221556886228,
+          "f1": 0.01955513796168517,
+          "fpr": 0.3861193095429747,
+          "tp": 3663,
+          "fp": 366962,
+          "fn": 345,
+          "tn": 583423
+        },
+        "at_block_threshold": {
+          "threshold": 0.45,
+          "precision": 0.02355503312284155,
+          "recall": 0.6449600798403193,
+          "f1": 0.04545014988879219,
+          "fpr": 0.11275220042403868,
+          "tp": 2585,
+          "fp": 107158,
+          "fn": 1423,
+          "tn": 843227
+        }
+      },
+      "hybrid_ml_fusion": {
+        "data_source": "PAYSIM_PUBLIC",
+        "n_samples": 954393,
+        "n_fraud": 4008,
+        "fraud_rate": 0.00419952786745083,
+        "roc_auc": 0.93348,
+        "pr_auc": 0.47896,
+        "brier_score": 0.00569,
+        "ece": 0.03661,
+        "recall_at_top_1pct_capacity": 0.65095,
+        "recall_at_top_5pct_capacity": 0.82909,
+        "at_review_threshold": {
+          "threshold": 0.2,
+          "precision": 0.2046071315872515,
+          "recall": 0.8088822355289421,
+          "f1": 0.3266005137762555,
+          "fpr": 0.013260941618396756,
+          "tp": 3242,
+          "fp": 12603,
+          "fn": 766,
+          "tn": 937782
+        },
+        "at_block_threshold": {
+          "threshold": 0.45,
+          "precision": 0.48704023697852383,
+          "recall": 0.49226546906187624,
+          "f1": 0.4896389130165033,
+          "fpr": 0.0021864823203228165,
+          "tp": 1973,
+          "fp": 2078,
+          "fn": 2035,
+          "tn": 948307
+        }
+      },
+      "temporal_drift_windows": [
+        {
+          "window_index": 1,
+          "time_start": 378.0,
+          "time_end": 399.0,
+          "n_samples": 318131,
+          "n_fraud": 244,
+          "roc_auc": 0.9374,
+          "pr_auc": 0.41574,
+          "recall_at_top_1pct_capacity": 0.78689,
+          "block_fpr": 0.001975544769053154
+        },
+        {
+          "window_index": 2,
+          "time_start": 399.0,
+          "time_end": 490.0,
+          "n_samples": 318131,
+          "n_fraud": 1010,
+          "roc_auc": 0.94166,
+          "pr_auc": 0.49705,
+          "recall_at_top_1pct_capacity": 0.70792,
+          "block_fpr": 0.0020780711463447704
+        },
+        {
+          "window_index": 3,
+          "time_start": 490.0,
+          "time_end": 743.0,
+          "n_samples": 318131,
+          "n_fraud": 2754,
+          "roc_auc": 0.92649,
+          "pr_auc": 0.53723,
+          "recall_at_top_1pct_capacity": 0.56681,
+          "block_fpr": 0.002508109342152408
+        }
+      ]
+    }
+  }
+}

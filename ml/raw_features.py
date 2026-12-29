@@ -28,6 +28,10 @@ RAW_FEATURE_ORDER: list[str] = [
     "ip_distinct_accounts_1h",
     "payment_method_risk",
     "customer_tier_code",
+    "amount_to_balance_ratio",
+    "balance_zeroed_out",
+    "amount_to_orig_avg_ratio",
+    "is_new_recipient",
 ]
 
 PAYMENT_METHOD_RISK: dict[str, float] = {
@@ -75,6 +79,9 @@ def transform_raw_payment_features(
     ip_distinct_accounts_1h: int = 1,
     payment_method: str = "card",
     customer_tier: str = "standard",
+    old_balance: float = 0.0,
+    acct_avg_amount: float = 0.0,
+    is_new_recipient: float = 1.0,
 ) -> pd.DataFrame:
     """Build a single-row DataFrame matching RAW_FEATURE_ORDER."""
     if amount <= 0.0 or not math.isfinite(amount):
@@ -86,6 +93,11 @@ def transform_raw_payment_features(
     utc_hour = float(dt.hour)
     is_night_utc = 1.0 if 0 <= dt.hour <= 4 else 0.0
     is_weekend = 1.0 if dt.weekday() >= 5 else 0.0
+    old_bal = max(0.0, float(old_balance))
+    amount_to_bal = (amount_usd / (old_bal + 1.0)) if old_bal > 0.0 else 0.0
+    balance_zeroed = 1.0 if (old_bal > 0.0 and amount_usd >= old_bal * 0.99) else 0.0
+    avg_amt = float(acct_avg_amount) if acct_avg_amount > 0.0 else amount_usd
+    amount_to_avg = amount_usd / (avg_amt + 1.0)
 
     row: dict[str, Any] = {
         "amount_usd": round(amount_usd, 4),
@@ -98,5 +110,9 @@ def transform_raw_payment_features(
         "ip_distinct_accounts_1h": float(max(1, ip_distinct_accounts_1h)),
         "payment_method_risk": PAYMENT_METHOD_RISK.get(payment_method.lower(), 0.35),
         "customer_tier_code": CUSTOMER_TIER_CODE.get(customer_tier.lower(), 0.0),
+        "amount_to_balance_ratio": round(min(amount_to_bal, 100.0), 6),
+        "balance_zeroed_out": balance_zeroed,
+        "amount_to_orig_avg_ratio": round(min(amount_to_avg, 100.0), 6),
+        "is_new_recipient": float(1.0 if is_new_recipient else 0.0),
     }
     return pd.DataFrame([row], columns=RAW_FEATURE_ORDER)

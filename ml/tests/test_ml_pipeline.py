@@ -12,8 +12,10 @@ import pytest
 from ml.data_loader import chronological_split, generate_synthetic_dataset, validate_dataset
 from ml.evaluate import evaluate_predictions, evaluate_temporal_drift, recall_at_capacity
 from ml.features import FEATURE_ORDER, fit_feature_stats, transform_features
+from ml.monitor_drift import compute_feature_drift, compute_psi, evaluate_challenger_promotion
 from ml.raw_features import RAW_FEATURE_ORDER, transform_raw_payment_features
 from ml.run_pipeline import run_pipeline
+from ml.train_raw_pipeline import generate_synthetic_raw_dataset, run_raw_pipeline
 
 
 def test_chronological_split_has_no_temporal_leakage() -> None:
@@ -131,3 +133,30 @@ def test_raw_payment_feature_contract_and_temporal_drift() -> None:
     windows = evaluate_temporal_drift(t_vals, y_true, y_score, n_windows=3)
     assert len(windows) == 3
     assert all(w["roc_auc"] == 1.0 for w in windows)
+
+
+def test_raw_pipeline_psi_drift_and_challenger_gate(tmp_path: Path) -> None:
+    card = run_raw_pipeline(
+        version="raw_test_v1",
+        artifacts_root=str(tmp_path / "artifacts"),
+        synthetic_samples=1200,
+    )
+    assert card["feature_contract"] == "RAW_PAYMENT_V1"
+    hist_path = tmp_path / "artifacts" / "raw_test_v1" / "baseline_histograms.json"
+    assert hist_path.exists()
+    histograms = json.loads(hist_path.read_text(encoding="utf-8"))
+
+    # PSI is ~0 when comparing distribution against itself
+    assert compute_psi(np.array([0.2, 0.3, 0.5]), np.array([0.2, 0.3, 0.5])) < 1e-6
+
+    X_new, _, _ = generate_synthetic_raw_dataset(n_samples=300, seed=99)
+    drift = compute_feature_drift(histograms, X_new)
+    assert drift["overall_status"] in {"STABLE", "WARNING", "CRITICAL"}
+    assert "amount_usd" in drift["features"]
+
+    # Challenger promotion gate approves better model and rejects worse model
+    champ = {"pr_auc": 0.50, "roc_auc": 0.90, "at_block_threshold": {"fpr": 0.005}}
+    better = {"pr_auc": 0.62, "roc_auc": 0.94, "at_block_threshold": {"fpr": 0.004}}
+    worse = {"pr_auc": 0.35, "roc_auc": 0.85, "at_block_threshold": {"fpr": 0.05}}
+    assert evaluate_challenger_promotion(champ, better)["promote"] is True
+    assert evaluate_challenger_promotion(champ, worse)["promote"] is False

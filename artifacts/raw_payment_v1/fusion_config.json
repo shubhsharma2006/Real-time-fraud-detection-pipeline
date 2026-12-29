@@ -1,0 +1,10 @@
+{
+  "w_supervised": 0.65,
+  "w_anomaly": 0.15,
+  "w_rule": 0.2,
+  "review_threshold": 0.29,
+  "block_threshold": 0.65,
+  "calibration_source": "PAYSIM_PUBLIC",
+  "anomaly_escalation_threshold": 0.85,
+  "anomaly_escalation_scale": 0.0
+}
