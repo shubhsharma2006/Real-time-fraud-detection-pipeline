@@ -4,12 +4,13 @@ import {
   Cpu,
   FlaskConical,
   LogOut,
+  Network,
   Search,
   Shield,
   SlidersHorizontal,
 } from "lucide-react";
 
-export type NavTab = "monitor" | "tester" | "rules" | "explorer" | "models";
+export type NavTab = "monitor" | "tester" | "rules" | "explorer" | "graph" | "models";
 
 interface LayoutProps {
   activeTab: NavTab;
@@ -27,6 +28,7 @@ const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof Activity; minRo
   { id: "tester", label: "Transaction Tester", icon: FlaskConical, minRole: "analyst" },
   { id: "rules", label: "Rule Admin", icon: SlidersHorizontal },
   { id: "explorer", label: "Transaction Explorer", icon: Search },
+  { id: "graph", label: "Graph Explorer", icon: Network },
   { id: "models", label: "Model Analytics", icon: Cpu },
 ];
 

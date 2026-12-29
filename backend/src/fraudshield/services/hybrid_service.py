@@ -43,6 +43,7 @@ class HybridDetectionService:
         audit_enqueuer: Any | None = None,
         state_repo: Any | None = None,
         alert_service: Any | None = None,
+        graph_service: Any | None = None,
     ) -> None:
         self.artifacts_dir = artifacts_dir
         self.model_version = model_version
@@ -55,6 +56,7 @@ class HybridDetectionService:
         self.audit_enqueuer = audit_enqueuer
         self.state_repo = state_repo
         self.alert_service = alert_service
+        self.graph_service = graph_service
 
         self.fusion_config = self._load_fusion_config(artifacts_dir, model_version)
         self._in_memory_idempotency: dict[str, HybridDetectionResponse] = {}
@@ -165,6 +167,15 @@ class HybridDetectionService:
             )
         )
 
+        graph_score = 0.0
+        graph_ring_detected = False
+        if self.graph_service is not None:
+            g_res = self.graph_service.evaluate_entity_graph(txn)
+            graph_score = float(g_res.graph_risk_score)
+            graph_ring_detected = bool(g_res.ring_detected)
+            if graph_score > 0.0:
+                final_score = float(min(1.0, max(final_score, 0.70 * final_score + 0.30 * graph_score, graph_score if graph_ring_detected else 0.0)))
+
         # 5. Apply authorized overrides & threshold decision
         override_applied: str | None = None
         decision: Literal["APPROVE", "REVIEW", "BLOCK"]
@@ -207,6 +218,8 @@ class HybridDetectionService:
                 triggered_rules=rule_res.triggered_rules,
                 override_applied=override_applied,
                 velocity_available=velocity_available,
+                graph_score=round(graph_score, 6),
+                graph_ring_detected=graph_ring_detected,
             ),
             model_version=self.model_version,
             latency_ms=latency_ms,
@@ -244,6 +257,8 @@ class HybridDetectionService:
                 velocity_count=velocity_count,
                 velocity_available=velocity_available,
             )
+        if not enqueued_async and self.graph_service is not None:
+            self.graph_service.record_transaction(txn, is_fraud=(response.decision == "BLOCK"))
         response = response.model_copy(
             update={
                 "degraded": len(degraded_reasons) > 0,
@@ -424,6 +439,14 @@ class HybridDetectionService:
         )
 
         final_score = float(min(1.0, max(0.0, 0.50 * behavioral_risk + 0.50 * rule_res.rule_score)))
+        graph_score = 0.0
+        graph_ring_detected = False
+        if self.graph_service is not None:
+            g_res = self.graph_service.evaluate_entity_graph(proxy_txn)
+            graph_score = float(g_res.graph_risk_score)
+            graph_ring_detected = bool(g_res.ring_detected)
+            if graph_score > 0.0:
+                final_score = float(min(1.0, max(final_score, 0.70 * final_score + 0.30 * graph_score, graph_score if graph_ring_detected else 0.0)))
         override_applied: str | None = None
         decision: Literal["APPROVE", "REVIEW", "BLOCK"]
         if rule_res.override_decision == "BLOCK":
@@ -462,6 +485,8 @@ class HybridDetectionService:
                 triggered_rules=rule_res.triggered_rules,
                 override_applied=override_applied,
                 velocity_available=velocity_available,
+                graph_score=round(graph_score, 6),
+                graph_ring_detected=graph_ring_detected,
             ),
             model_version="raw_payment_v1",
             latency_ms=latency_ms,

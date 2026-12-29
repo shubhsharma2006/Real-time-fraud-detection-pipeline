@@ -1,5 +1,8 @@
 import type {
+  EntityGraphResponse,
+  EntityType,
   FraudAlert,
+  FraudRingSummary,
   FraudRule,
   HealthStatus,
   HybridDetectionResponse,
@@ -155,4 +158,14 @@ export const apiClient = {
       { method: "POST", body: JSON.stringify(payload) },
       token,
     ),
+
+  getEntityGraph: (entityType: EntityType, entityId: string, token: string) =>
+    request<EntityGraphResponse>(
+      `/api/v1/graph/entity/${encodeURIComponent(entityType)}/${encodeURIComponent(entityId)}`,
+      {},
+      token,
+    ),
+
+  listFraudRings: (limit = 20, token: string) =>
+    request<FraudRingSummary[]>(`/api/v1/graph/rings?limit=${limit}`, {}, token),
 };
