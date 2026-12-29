@@ -205,3 +205,44 @@ export interface TransactionExplanation {
   cached: boolean;
   latency_ms: number;
 }
+
+export type EntityType = "account" | "device" | "ip" | "merchant" | "payment_method";
+
+export interface GraphNode {
+  id: string;
+  entity_type: EntityType;
+  entity_id: string;
+  tx_count: number;
+  fraud_count: number;
+  hop: number;
+}
+
+export interface GraphEdge {
+  src: string;
+  dst: string;
+  relation_type: string;
+  tx_count: number;
+  fraud_count: number;
+  last_seen_at: string;
+}
+
+export interface EntityGraphResponse {
+  root_type: EntityType;
+  root_id: string;
+  risk_score: number;
+  ring_detected: boolean;
+  connected_fraud_count: number;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface FraudRingSummary {
+  hub_type: EntityType;
+  hub_id: string;
+  account_count: number;
+  tx_count: number;
+  fraud_count: number;
+  risk_score: number;
+  sample_accounts: string[];
+  last_seen_at: string;
+}

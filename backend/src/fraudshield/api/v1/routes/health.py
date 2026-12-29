@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from fraudshield.api.dependencies import ServiceContainer, get_container
 from fraudshield.core.metrics import metrics_registry
@@ -74,3 +74,11 @@ def readiness(container: ServiceContainer = Depends(get_container)) -> HealthSta
 @router.get("/metrics")
 def get_metrics(_principal: AuthPrincipal = Depends(require_viewer)) -> dict[str, Any]:
     return metrics_registry.snapshot()
+
+
+@router.get("/metrics/prometheus")
+def get_metrics_prometheus(_principal: AuthPrincipal = Depends(require_viewer)) -> Response:
+    return Response(
+        content=metrics_registry.to_prometheus_text(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Layout, type NavTab } from "./layouts/Layout";
+import { GraphExplorer } from "./pages/GraphExplorer";
 import { LiveMonitor } from "./pages/LiveMonitor";
 import { Login } from "./pages/Login";
 import { ModelAnalytics } from "./pages/ModelAnalytics";
@@ -80,6 +81,7 @@ export function App() {
       {activeTab === "tester" && <TransactionTester apiKey={token} />}
       {activeTab === "rules" && <RuleAdmin apiKey={token} role={session.role} />}
       {activeTab === "explorer" && <TransactionExplorer apiKey={token} />}
+      {activeTab === "graph" && <GraphExplorer apiKey={token} />}
       {activeTab === "models" && <ModelAnalytics apiKey={token} role={session.role} />}
     </Layout>
   );

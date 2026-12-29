@@ -19,6 +19,7 @@ from fraudshield.schemas.detection import HybridDetectionResponse
 from fraudshield.schemas.transaction import TransactionRequest
 from fraudshield.services.alert_service import AlertingService
 from fraudshield.services.explainer_service import ExplainerService
+from fraudshield.services.graph_service import GraphService
 from ml.features import FEATURE_ORDER
 
 logger = logging.getLogger("fraudshield.worker")
@@ -34,6 +35,7 @@ class AuditWorker:
         alert_service: AlertingService | None = None,
         explainer_service: ExplainerService | None = None,
         explanation_repo: ExplanationRepository | None = None,
+        graph_service: GraphService | None = None,
         max_retries: int = 3,
         base_backoff_sec: float = 0.05,
         poll_interval_sec: float = 0.1,
@@ -43,6 +45,7 @@ class AuditWorker:
         self.alert_service = alert_service
         self.explainer_service = explainer_service
         self.explanation_repo = explanation_repo
+        self.graph_service = graph_service
         self.max_retries = max_retries
         self.base_backoff_sec = base_backoff_sec
         self.poll_interval_sec = poll_interval_sec
@@ -70,6 +73,12 @@ class AuditWorker:
                         response=resp,
                         velocity_count=int(ctx.get("velocity_count", 1)),
                         velocity_available=bool(ctx.get("velocity_available", True)),
+                    )
+                if self.graph_service is not None and "alert_context" in payload:
+                    g_txn = TransactionRequest.model_validate(payload["alert_context"]["txn"])
+                    self.graph_service.record_transaction(
+                        g_txn,
+                        is_fraud=(payload.get("decision") == "BLOCK"),
                     )
                 if (
                     self.explainer_service is not None

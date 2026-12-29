@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { RiskGauge } from "./components/RiskGauge";
 import { ShapWaterfall } from "./components/ShapWaterfall";
+import { GraphExplorer } from "./pages/GraphExplorer";
 import { LiveMonitor } from "./pages/LiveMonitor";
 
 describe("FraudShield Frontend", () => {
@@ -140,5 +141,32 @@ describe("FraudShield Frontend", () => {
     );
     expect(screen.getByText(/Explainable AI \(SHAP Feature Attributions\)/i)).toBeInTheDocument();
     expect(screen.getByText(/V14 \(-3.1\) increased supervised fraud risk/i)).toBeInTheDocument();
+  });
+
+  it("renders GraphExplorer with suspicious fraud rings", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve([
+            {
+              hub_type: "device",
+              hub_id: "dev_ring_1",
+              account_count: 3,
+              tx_count: 5,
+              fraud_count: 2,
+              risk_score: 0.85,
+              sample_accounts: ["acct_1", "acct_2", "acct_3"],
+              last_seen_at: new Date().toISOString(),
+            },
+          ]),
+      }),
+    );
+
+    render(<GraphExplorer apiKey="jwt.viewer" />);
+    expect(await screen.findByText(/device:dev_ring_1/i)).toBeInTheDocument();
+    expect(screen.getByText(/3 accounts/i)).toBeInTheDocument();
   });
 });
