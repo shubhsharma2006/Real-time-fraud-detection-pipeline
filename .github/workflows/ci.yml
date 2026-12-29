@@ -1,0 +1,41 @@
+name: FraudShield AI CI
+
+on:
+  push:
+    branches: [main, "feat/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-and-ml:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+      - name: Generate ML model artifacts for CI
+        run: |
+          python -m ml.run_pipeline --version v1.0.0 --synthetic-samples 2000
+          python -m ml.train_raw_pipeline --version raw_payment_v1 --synthetic-samples 2000
+      - name: Run Backend & ML Test Suite
+        run: pytest -v
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install Frontend dependencies
+        run: npm --prefix frontend ci
+      - name: TypeScript check & Vite build
+        run: npm --prefix frontend run build
+      - name: Run Vitest suite
+        run: npm --prefix frontend test

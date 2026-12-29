@@ -20,6 +20,7 @@ import type {
 interface LiveMonitorProps {
   apiKey: string;
   role?: "admin" | "analyst" | "viewer";
+  onOpenCases?: () => void;
 }
 
 const SEVERITY_BADGE: Record<AlertSeverity, string> = {
@@ -29,7 +30,7 @@ const SEVERITY_BADGE: Record<AlertSeverity, string> = {
   CRITICAL: "bg-rose-500/15 text-rose-300 border-rose-500/40",
 };
 
-export function LiveMonitor({ apiKey, role = "viewer" }: LiveMonitorProps) {
+export function LiveMonitor({ apiKey, role = "viewer", onOpenCases }: LiveMonitorProps) {
   const [metrics, setMetrics] = useState<MetricsSnapshot | null>(null);
   const [txns, setTxns] = useState<TransactionSummary[]>([]);
   const [alerts, setAlerts] = useState<FraudAlert[]>([]);
@@ -176,6 +177,25 @@ export function LiveMonitor({ apiKey, role = "viewer" }: LiveMonitorProps) {
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to resolve alert");
+    }
+  };
+
+  const handleCreateCase = async (alert: FraudAlert) => {
+    try {
+      await apiClient.createCase(
+        {
+          title: `${alert.alert_type} (${alert.account_id})`,
+          account_id: alert.account_id,
+          priority: alert.severity === "CRITICAL" ? "CRITICAL" : alert.severity === "HIGH" ? "HIGH" : "MEDIUM",
+          alert_ids: [alert.alert_id],
+          transaction_ids: alert.transaction_id ? [alert.transaction_id] : [],
+        },
+        apiKey,
+      );
+      setError(null);
+      onOpenCases?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create case from alert");
     }
   };
 
@@ -353,6 +373,15 @@ export function LiveMonitor({ apiKey, role = "viewer" }: LiveMonitorProps) {
                       className="px-2.5 py-1 rounded bg-emerald-600/80 hover:bg-emerald-500 text-white font-medium"
                     >
                       Resolve
+                    </button>
+                  )}
+                  {canActOnAlerts && (
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateCase(a)}
+                      className="px-2.5 py-1 rounded bg-sky-600/80 hover:bg-sky-500 text-white font-medium"
+                    >
+                      Create Case
                     </button>
                   )}
                 </div>

@@ -78,7 +78,9 @@ export function App() {
       role={session.role}
       onLogout={handleLogout}
     >
-      {activeTab === "monitor" && <LiveMonitor apiKey={token} role={session.role} />}
+      {activeTab === "monitor" && (
+        <LiveMonitor apiKey={token} role={session.role} onOpenCases={() => setActiveTab("cases")} />
+      )}
       {activeTab === "tester" && <TransactionTester apiKey={token} />}
       {activeTab === "rules" && <RuleAdmin apiKey={token} role={session.role} />}
       {activeTab === "explorer" && <TransactionExplorer apiKey={token} />}
