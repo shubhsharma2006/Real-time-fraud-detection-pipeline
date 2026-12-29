@@ -1,5 +1,7 @@
 # FraudShield AI — Hybrid Financial Fraud Detection Platform (All 6 Components)
 
+[![FraudShield AI CI](https://github.com/shubhsharma2006/Real-time-fraud-detection-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/shubhsharma2006/Real-time-fraud-detection-pipeline/actions/workflows/ci.yml)
+
 An enterprise-oriented, distributed MVP for real-time financial fraud detection combining **Hybrid ML Fraud Detection**, **Real-Time Transaction Intelligence**, **Explainable AI (SHAP)**, **Graph-Based Fraud Detection**, **Fraud Investigation Centre**, and **MLOps & Model Monitoring** with a **React + TypeScript Console**.
 
 ## Implemented Capabilities
@@ -18,7 +20,7 @@ An enterprise-oriented, distributed MVP for real-time financial fraud detection 
 - **Component 4 — Graph-Based Fraud Detection**:
   - PostgreSQL/SQLite `entity_edges` (`0007_entity_graph`), `GraphService` bounded 2-hop BFS ring detection (`TRUSTED_SHARED_IPS` allowlist-aware) fused into `HybridDetectionService`, `/api/v1/graph/entity/...`, `/api/v1/graph/rings`, `/metrics/prometheus`, and interactive **Graph Explorer** UI.
 - **Component 5 — Fraud Investigation Centre**:
-  - Persistent `investigation_cases`, `case_alerts`, `case_notes`, and immutable `case_audit_log` (`0008_investigation_cases`), `/api/v1/cases` lifecycle (`OPEN` → `IN_REVIEW` → `ESCALATED` → `CLOSED` with `CONFIRMED_FRAUD` / `FALSE_POSITIVE` / `INCONCLUSIVE` dispositions), and **Investigation Centre** UI.
+  - Persistent `investigation_cases`, `case_alerts`, `case_notes`, and immutable `case_audit_log` (`0008_investigation_cases`), `/api/v1/cases` lifecycle (`OPEN` → `IN_REVIEW` → `ESCALATED` → `CLOSED` with `CONFIRMED_FRAUD` / `FALSE_POSITIVE` / `INCONCLUSIVE` dispositions), one-click **Create Case** from Live Monitor alerts, and **Investigation Centre** UI.
 - **Component 6 — MLOps & Model Monitoring**:
   - `ml/monitor_drift.py` — **PSI (Population Stability Index)** feature drift monitoring (`GET /api/v1/models/{version}/drift`), **Champion vs. Challenger promotion gate** (`GET /api/v1/models/compare`), versioned SHA-256 registry & rollback, and **Model Analytics** dashboard showing live PSI drift, gate verdicts, and Component 5 feedback counts.
 
@@ -90,14 +92,16 @@ npm --prefix frontend install
 .venv/bin/python -m ml.train_raw_pipeline --version raw_payment_v1
 
 # 3. Run database migrations & start FastAPI backend
-.venv/bin/alembic -c backend/alembic.ini upgrade head
+PYTHONPATH=.:backend/src .venv/bin/alembic -c backend/alembic.ini upgrade head
 PYTHONPATH=.:backend/src .venv/bin/uvicorn fraudshield.main:app --host 127.0.0.1 --port 8001 --reload
 
 # 4. Start React frontend
 npm --prefix frontend run dev
 ```
 
-## Automated Verification
+## Automated Verification & CI
+GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs both backend/ML tests (`pytest -v`) and frontend build/tests (`npm --prefix frontend run build` + `vitest`) on every push and pull request.
+
 ```bash
 # Backend & ML tests (47 tests)
 .venv/bin/pytest -v
