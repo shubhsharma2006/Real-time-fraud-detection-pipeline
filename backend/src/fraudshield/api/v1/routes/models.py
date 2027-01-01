@@ -11,6 +11,7 @@ from fraudshield.api.dependencies import ServiceContainer, get_container
 from fraudshield.core.exceptions import ModelNotFoundError
 from fraudshield.core.security import AuthPrincipal, require_admin, require_viewer
 from ml.monitor_drift import compute_feature_drift, evaluate_challenger_promotion
+from ml.retrain_from_cases import retrain_challenger_from_cases
 import pandas as pd
 
 router = APIRouter(prefix="/models", tags=["Model Registry"])
@@ -138,3 +139,22 @@ def get_model_drift(
     if not rows:
         return {"overall_status": "NO_DATA", "max_psi": 0.0, "n_samples": 0, "features": {}}
     return compute_feature_drift(histograms, pd.DataFrame(rows))
+
+
+@router.post("/retrain")
+def retrain_from_investigation_cases(
+    challenger_version: str = Query(default="raw_payment_feedback_v1", min_length=2, max_length=64),
+    champion_version: str = Query(default="raw_payment_v1", min_length=2, max_length=64),
+    min_samples: int = Query(default=20, ge=10, le=10000),
+    principal: AuthPrincipal = Depends(require_admin),
+    container: ServiceContainer = Depends(get_container),
+) -> dict[str, Any]:
+    """Admin-only closed-loop retraining using Component 5 closed case dispositions."""
+    result = retrain_challenger_from_cases(
+        container.transaction_repo._session_factory,
+        challenger_version=challenger_version,
+        champion_version=champion_version,
+        artifacts_root=container.settings.ARTIFACTS_DIR,
+        min_samples=min_samples,
+    )
+    return {"triggered_by": principal.actor_id, **result}
