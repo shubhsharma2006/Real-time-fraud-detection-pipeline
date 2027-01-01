@@ -158,3 +158,34 @@ def retrain_from_investigation_cases(
         min_samples=min_samples,
     )
     return {"triggered_by": principal.actor_id, **result}
+
+
+@router.post("/{version}/shadow")
+def configure_shadow_model(
+    version: str,
+    principal: AuthPrincipal = Depends(require_admin),
+    container: ServiceContainer = Depends(get_container),
+) -> dict[str, Any]:
+    """Attach a silent shadow challenger model (or 'off' to disable)."""
+    try:
+        active_shadow = container.hybrid_service.set_shadow_model(version)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return {
+        "status": "shadow_updated",
+        "shadow_version": active_shadow,
+        "updated_by": principal.actor_id,
+    }
+
+
+@router.get("/shadow/report")
+def get_shadow_report(
+    limit: int = Query(default=200, ge=1, le=1000),
+    _principal: AuthPrincipal = Depends(require_viewer),
+    container: ServiceContainer = Depends(get_container),
+) -> dict[str, Any]:
+    """Compare live champion vs. silent shadow predictions."""
+    return {
+        "active_shadow_version": container.hybrid_service.shadow_version,
+        **container.enterprise_v2_repo.get_shadow_report(limit=limit),
+    }

@@ -12,6 +12,12 @@ export function RuleAdmin({ apiKey, role }: RuleAdminProps) {
   const isAdmin = role === "admin";
   const [rules, setRules] = useState<FraudRule[]>([]);
   const [audit, setAudit] = useState<RuleAuditEntry[]>([]);
+  const [backtest, setBacktest] = useState<{
+    total_evaluated: number;
+    matched_count: number;
+    match_rate: number;
+    matched_amount_usd: number;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [newRule, setNewRule] = useState<RuleCreatePayload>({
     rule_id: "RULE_CUSTOM_HIGH_AMT",
@@ -61,6 +67,16 @@ export function RuleAdmin({ apiKey, role }: RuleAdminProps) {
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create rule");
+    }
+  };
+
+  const handleBacktest = async () => {
+    try {
+      const res = await apiClient.simulateRule(newRule, apiKey);
+      setBacktest(res);
+      setError(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to backtest rule");
     }
   };
 
@@ -164,13 +180,28 @@ export function RuleAdmin({ apiKey, role }: RuleAdminProps) {
               className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
             />
           </div>
-          <button
-            type="submit"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
-          >
-            <Plus className="w-4 h-4" />
-            Add Rule
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white"
+            >
+              <Plus className="w-4 h-4" />
+              Add Rule
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleBacktest()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-xs font-semibold text-white"
+            >
+              Backtest Rule
+            </button>
+            {backtest && (
+              <span className="text-xs text-sky-300">
+                Matched {backtest.matched_count}/{backtest.total_evaluated} txns (
+                {(backtest.match_rate * 100).toFixed(1)}%, ${backtest.matched_amount_usd.toLocaleString()})
+              </span>
+            )}
+          </div>
         </form>
       )}
 

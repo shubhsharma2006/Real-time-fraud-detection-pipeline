@@ -233,4 +233,13 @@ export const apiClient = {
       {},
       token,
     ),
+
+  simulateRule: (payload: RuleCreatePayload, token: string) =>
+    request<{
+      rule_id: string;
+      total_evaluated: number;
+      matched_count: number;
+      match_rate: number;
+      matched_amount_usd: number;
+    }>("/api/v1/rules/simulate", { method: "POST", body: JSON.stringify(payload) }, token),
 };

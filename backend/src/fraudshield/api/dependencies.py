@@ -15,6 +15,7 @@ from fraudshield.repositories.cache_repo import (
     RedisCacheRepository,
 )
 from fraudshield.repositories.case_repo import CaseRepository
+from fraudshield.repositories.enterprise_v2_repo import EnterpriseV2Repository
 from fraudshield.repositories.explanation_repo import ExplanationRepository
 from fraudshield.repositories.graph_repo import GraphRepository
 from fraudshield.repositories.rule_repo import RuleRepository
@@ -47,6 +48,7 @@ class ServiceContainer:
     user_repo: UserRepository
     alert_repo: AlertRepository
     case_repo: CaseRepository
+    enterprise_v2_repo: EnterpriseV2Repository
     explanation_repo: ExplanationRepository
     graph_repo: GraphRepository
     feature_service: FeatureEngineeringService
@@ -75,6 +77,7 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
     user_repo.seed_bootstrap_users(cfg)
     alert_repo = AlertRepository(session_factory)
     case_repo = CaseRepository(session_factory)
+    enterprise_v2_repo = EnterpriseV2Repository(session_factory, case_repo=case_repo)
     explanation_repo = ExplanationRepository(session_factory)
     graph_repo = GraphRepository(session_factory)
 
@@ -127,6 +130,7 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         state_repo=state_repo,
         alert_service=alert_svc,
         graph_service=graph_svc,
+        enterprise_v2_repo=enterprise_v2_repo,
     )
     dlq_svc = DLQReplayService(
         cache_repo=cache_repo,
@@ -161,6 +165,7 @@ def build_container(settings: Settings | None = None) -> ServiceContainer:
         user_repo=user_repo,
         alert_repo=alert_repo,
         case_repo=case_repo,
+        enterprise_v2_repo=enterprise_v2_repo,
         explanation_repo=explanation_repo,
         graph_repo=graph_repo,
         feature_service=feature_svc,

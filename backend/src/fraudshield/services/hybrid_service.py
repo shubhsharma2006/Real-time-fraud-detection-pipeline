@@ -45,6 +45,7 @@ class HybridDetectionService:
         state_repo: Any | None = None,
         alert_service: Any | None = None,
         graph_service: Any | None = None,
+        enterprise_v2_repo: Any | None = None,
     ) -> None:
         self.artifacts_dir = artifacts_dir
         self.model_version = model_version
@@ -58,14 +59,92 @@ class HybridDetectionService:
         self.state_repo = state_repo
         self.alert_service = alert_service
         self.graph_service = graph_service
+        self.enterprise_v2_repo = enterprise_v2_repo
 
         self.fusion_config = self._load_fusion_config(artifacts_dir, model_version)
+        self.shadow_version: str | None = None
+        self._shadow_sup_model: Any = None
+        self._shadow_anom_bundle: Any = None
+        self._shadow_fusion_config: dict[str, float] | None = None
         self._raw_sup_model: Any = None
         self._raw_anom_bundle: Any = None
         self._raw_fusion_config: dict[str, float] | None = None
         self._load_raw_models_if_present(artifacts_dir)
         self._in_memory_idempotency: dict[str, HybridDetectionResponse] = {}
         self._in_memory_history: list[TransactionSummary] = []
+
+    def set_shadow_model(self, version: str | None) -> str | None:
+        """Attach or disable a silent shadow challenger model alongside the champion."""
+        if not version or version.lower() in {"off", "none", "disabled"}:
+            self.shadow_version = None
+            self._shadow_sup_model = None
+            self._shadow_anom_bundle = None
+            self._shadow_fusion_config = None
+            return None
+        shadow_dir = self.artifacts_dir / version
+        sup_path = shadow_dir / "supervised_ensemble.joblib"
+        anom_path = shadow_dir / "anomaly_detector.joblib"
+        if not sup_path.exists() or not anom_path.exists():
+            raise FileNotFoundError(f"Shadow model artifacts not found for version '{version}'.")
+        self._shadow_sup_model = joblib.load(sup_path)
+        self._shadow_anom_bundle = joblib.load(anom_path)
+        self._shadow_fusion_config = self._load_fusion_config(self.artifacts_dir, version)
+        self.shadow_version = version
+        return version
+
+    def _record_shadow_if_enabled(
+        self,
+        *,
+        transaction_id: str,
+        features: Any,
+        rule_score: float,
+        champion_version: str,
+        champion_score: float,
+        champion_decision: str,
+    ) -> None:
+        if (
+            self.shadow_version is None
+            or self._shadow_sup_model is None
+            or self._shadow_anom_bundle is None
+            or self._shadow_fusion_config is None
+            or self.enterprise_v2_repo is None
+        ):
+            return
+        try:
+            t0 = time.perf_counter()
+            s_sh = float(self._shadow_sup_model.predict_proba(features)[0, 1])
+            a_sh = float(self._shadow_anom_bundle.score_samples(features)[0])
+            cfg = self._shadow_fusion_config
+            sh_score = float(
+                compute_hybrid_scores(
+                    s_sh,
+                    a_sh,
+                    rule_score,
+                    w_supervised=cfg["w_supervised"],
+                    w_anomaly=cfg["w_anomaly"],
+                    w_rule=cfg["w_rule"],
+                    anomaly_escalation_threshold=cfg["anomaly_escalation_threshold"],
+                    anomaly_escalation_scale=cfg["anomaly_escalation_scale"],
+                )
+            )
+            if sh_score < cfg["review_threshold"]:
+                sh_dec = "APPROVE"
+            elif sh_score < cfg["block_threshold"]:
+                sh_dec = "REVIEW"
+            else:
+                sh_dec = "BLOCK"
+            self.enterprise_v2_repo.record_shadow_prediction(
+                transaction_id=transaction_id,
+                champion_version=champion_version,
+                shadow_version=self.shadow_version,
+                champion_score=round(champion_score, 6),
+                champion_decision=champion_decision,
+                shadow_score=round(sh_score, 6),
+                shadow_decision=sh_dec,
+                latency_ms=round((time.perf_counter() - t0) * 1000.0, 3),
+            )
+        except Exception as exc:
+            logger.debug("Shadow mode evaluation skipped: %s", exc)
 
     def _load_raw_models_if_present(self, artifacts_dir: Path, raw_version: str = "raw_payment_v1") -> None:
         raw_dir = artifacts_dir / raw_version
@@ -251,6 +330,15 @@ class HybridDetectionService:
 
         if dry_run:
             return response
+
+        self._record_shadow_if_enabled(
+            transaction_id=txn_id,
+            features=features,
+            rule_score=rule_res.rule_score,
+            champion_version=self.model_version,
+            champion_score=final_score,
+            champion_decision=decision,
+        )
 
         # 6. Cache idempotency, persist/enqueue audit durably, record metrics
         if txn.idempotency_key:
@@ -498,8 +586,20 @@ class HybridDetectionService:
             graph_ring_detected = bool(g_res.ring_detected)
             if graph_score > 0.0:
                 final_score = float(min(1.0, max(final_score, 0.70 * final_score + 0.30 * graph_score, graph_score if graph_ring_detected else 0.0)))
+
+        # Enterprise v2: Device, IP & Session ATO risk enrichment
+        ato_boost = 0.0
+        if raw_txn.is_vpn_or_proxy:
+            ato_boost += 0.18
+        if raw_txn.device_age_hours < 24.0:
+            ato_boost += 0.15
+        if raw_txn.impossible_travel_kmh > 900.0:
+            ato_boost += 0.35
+        if ato_boost > 0.0:
+            final_score = float(min(1.0, final_score + ato_boost))
+
         override_applied: str | None = None
-        decision: Literal["APPROVE", "REVIEW", "BLOCK"]
+        decision: Literal["APPROVE", "REVIEW", "CHALLENGE", "BLOCK"]
         if rule_res.override_decision == "BLOCK":
             decision = "BLOCK"
             final_score = max(final_score, 0.95)
@@ -518,9 +618,20 @@ class HybridDetectionService:
             else:
                 decision = "BLOCK"
 
+        txn_id = str(uuid.uuid4())
+        step_up_required = False
+        challenge_id: str | None = None
+        if raw_txn.step_up_enabled and decision == "REVIEW":
+            decision = "CHALLENGE"
+            step_up_required = True
+            if self.enterprise_v2_repo is not None:
+                challenge_id = self.enterprise_v2_repo.create_challenge(
+                    txn_id, raw_txn.account_id, method="3DS2"
+                )
+
         latency_ms = round((time.perf_counter() - start) * 1000.0, 3)
         response = HybridDetectionResponse(
-            transaction_id=str(uuid.uuid4()),
+            transaction_id=txn_id,
             idempotency_key=raw_txn.idempotency_key,
             idempotent_replay=False,
             decision=decision,
@@ -544,6 +655,17 @@ class HybridDetectionService:
             timestamp=datetime.now(timezone.utc),
             degraded=len(degraded_reasons) > 0,
             degraded_reasons=degraded_reasons,
+            step_up_required=step_up_required,
+            challenge_id=challenge_id,
+        )
+
+        self._record_shadow_if_enabled(
+            transaction_id=txn_id,
+            features=raw_df,
+            rule_score=rule_res.rule_score,
+            champion_version="raw_payment_v1",
+            champion_score=final_score,
+            champion_decision=decision,
         )
 
         if raw_txn.idempotency_key:

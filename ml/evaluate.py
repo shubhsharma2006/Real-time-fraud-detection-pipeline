@@ -55,6 +55,7 @@ def evaluate_predictions(
     review_threshold: float = 0.30,
     block_threshold: float = 0.70,
     source_label: str = "SYNTHETIC",
+    amounts: np.ndarray | None = None,
 ) -> dict[str, Any]:
     """Compute comprehensive fraud evaluation metrics at operating thresholds."""
     raw_true = np.asarray(y_true)
@@ -95,7 +96,7 @@ def evaluate_predictions(
             "tn": int(tn),
         }
 
-    return {
+    report: dict[str, Any] = {
         "data_source": source_label,
         "n_samples": int(len(y_true_arr)),
         "n_fraud": int(y_true_arr.sum()),
@@ -109,6 +110,22 @@ def evaluate_predictions(
         "at_review_threshold": _threshold_stats(review_threshold),
         "at_block_threshold": _threshold_stats(block_threshold),
     }
+    if amounts is not None:
+        amt_arr = np.asarray(amounts, dtype=float)
+        if len(amt_arr) != len(y_true_arr):
+            raise ValueError("amounts and y_true must have the same length.")
+        total_fraud_amt = float(amt_arr[y_true_arr == 1].sum())
+        blocked_mask = y_score_arr >= block_threshold
+        prevented_amt = float(amt_arr[(y_true_arr == 1) & blocked_mask].sum())
+        false_decline_amt = float(amt_arr[(y_true_arr == 0) & blocked_mask].sum())
+        total_blocked_amt = prevented_amt + false_decline_amt
+        report["dollar_weighted_recall_at_block"] = round(
+            (prevented_amt / total_fraud_amt) if total_fraud_amt > 0 else 0.0, 5
+        )
+        report["dollar_weighted_precision_at_block"] = round(
+            (prevented_amt / total_blocked_amt) if total_blocked_amt > 0 else 0.0, 5
+        )
+    return report
 
 
 def evaluate_temporal_drift(

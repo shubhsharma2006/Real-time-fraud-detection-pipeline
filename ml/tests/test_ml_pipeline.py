@@ -160,3 +160,14 @@ def test_raw_pipeline_psi_drift_and_challenger_gate(tmp_path: Path) -> None:
     worse = {"pr_auc": 0.35, "roc_auc": 0.85, "at_block_threshold": {"fpr": 0.05}}
     assert evaluate_challenger_promotion(champ, better)["promote"] is True
     assert evaluate_challenger_promotion(champ, worse)["promote"] is False
+
+    # Dollar-weighted recall & precision
+    dw = evaluate_predictions(
+        np.array([0, 1, 0, 1]),
+        np.array([0.1, 0.9, 0.2, 0.3]),
+        review_threshold=0.25,
+        block_threshold=0.70,
+        amounts=np.array([50.0, 900.0, 50.0, 100.0]),
+    )
+    assert dw["dollar_weighted_recall_at_block"] == 0.9
+    assert dw["dollar_weighted_precision_at_block"] == 1.0

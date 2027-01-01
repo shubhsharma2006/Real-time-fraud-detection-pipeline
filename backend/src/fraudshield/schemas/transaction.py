@@ -27,6 +27,13 @@ class TransactionRequest(BaseModel):
     ip_address: str = Field(default="0.0.0.0", max_length=64)
     customer_tier: Literal["standard", "premium", "enterprise"] = "standard"
 
+    # Enterprise v2 Device, IP & Session ATO signals + Dynamic 3DS step-up
+    geo_country: str = Field(default="US", min_length=2, max_length=8)
+    is_vpn_or_proxy: bool = False
+    device_age_hours: float = Field(default=720.0, ge=0.0, le=100_000.0)
+    impossible_travel_kmh: float = Field(default=0.0, ge=0.0, le=50_000.0)
+    step_up_enabled: bool = False
+
     # PCA features V1..V28
     V1: float
     V2: float
@@ -93,6 +100,13 @@ class RawPaymentRequest(BaseModel):
     merchant_id: str = Field(default="merch_unknown", max_length=128)
     ip_address: str = Field(default="0.0.0.0", max_length=64)
     customer_tier: Literal["standard", "premium", "enterprise"] = "standard"
+
+    # Enterprise v2 Device, IP & Session ATO signals + Dynamic 3DS step-up
+    geo_country: str = Field(default="US", min_length=2, max_length=8)
+    is_vpn_or_proxy: bool = False
+    device_age_hours: float = Field(default=720.0, ge=0.0, le=100_000.0)
+    impossible_travel_kmh: float = Field(default=0.0, ge=0.0, le=50_000.0)
+    step_up_enabled: bool = False
 
     @field_validator("currency")
     @classmethod

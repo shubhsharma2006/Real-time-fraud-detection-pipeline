@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 
 from fraudshield.api.dependencies import ServiceContainer, get_container
 from fraudshield.core.security import AuthPrincipal, enforce_rate_limit, require_analyst
+from fraudshield.repositories.enterprise_v2_repo import ChallengeNotFoundError
 from fraudshield.schemas.detection import BatchDetectionResponse, HybridDetectionResponse
 from fraudshield.schemas.transaction import (
     BatchDetectionRequest,
@@ -65,3 +68,21 @@ def detect_raw_payment(
 ) -> HybridDetectionResponse:
     """Evaluate a raw payment-gateway transaction without PCA V1..V28."""
     return container.hybrid_service.evaluate_raw(payload)
+
+
+class ChallengeVerifyRequest(BaseModel):
+    passed: bool
+
+
+@router.post("/challenges/{challenge_id}/verify")
+def verify_step_up_challenge(
+    challenge_id: str,
+    payload: ChallengeVerifyRequest,
+    _principal: AuthPrincipal = Depends(require_analyst),
+    container: ServiceContainer = Depends(get_container),
+) -> dict[str, Any]:
+    """Resolve a pending 3DS2/OTP step-up challenge."""
+    try:
+        return container.enterprise_v2_repo.verify_challenge(challenge_id, passed=payload.passed)
+    except ChallengeNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc

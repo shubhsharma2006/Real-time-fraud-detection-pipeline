@@ -32,7 +32,7 @@ class HybridDetectionResponse(BaseModel):
     transaction_id: str
     idempotency_key: str | None = None
     idempotent_replay: bool = False
-    decision: Literal["APPROVE", "REVIEW", "BLOCK"]
+    decision: Literal["APPROVE", "REVIEW", "CHALLENGE", "BLOCK"]
     final_risk_score: float = Field(ge=0.0, le=1.0)
     amount_usd: float
     currency: str
@@ -43,6 +43,8 @@ class HybridDetectionResponse(BaseModel):
     timestamp: datetime
     degraded: bool = False
     degraded_reasons: list[str] = []
+    step_up_required: bool = False
+    challenge_id: str | None = None
 
 
 class BatchDetectionResponse(BaseModel):
@@ -57,7 +59,7 @@ class TransactionSummary(BaseModel):
     account_id: str
     amount_usd: float
     currency: str
-    decision: Literal["APPROVE", "REVIEW", "BLOCK"]
+    decision: Literal["APPROVE", "REVIEW", "CHALLENGE", "BLOCK"]
     final_risk_score: float
     supervised_score: float
     anomaly_score: float
