@@ -11,12 +11,13 @@ An enterprise-oriented, distributed financial fraud detection platform implement
 | Component | Module / Layer | Key Capabilities |
 | :--- | :--- | :--- |
 | **1. Hybrid ML Detection** | `ml/`, `services/hybrid_service.py` | Calibrated `RandomForest` + `HistGradientBoosting` (`TimeSeriesSplit`), legitimate-only `IsolationForest`, currency-aware `RuleEngineService` with blocklist precedence, shared `compute_hybrid_scores()` fusion, and `POST /api/v1/detect/raw` (`raw_payment_v1`). |
-| **1.1. Production Hardening** | `core/`, `alembic/`, `workers/` | Alembic migrations (`0001`–`0008`), graceful Redis degradation (DB idempotency & sync audit fallback), admin DLQ replay (`/api/v1/admin/dlq`), JWT + 3-role RBAC (`admin`, `analyst`, `viewer`), fail-closed production secret checks, and multi-replica state sync. |
+| **1.1. Production Hardening** | `core/`, `alembic/`, `workers/` | Alembic migrations (`0001`–`0009`), graceful Redis degradation (DB idempotency & sync audit fallback), admin DLQ replay (`/api/v1/admin/dlq`), JWT + 3-role RBAC (`admin`, `analyst`, `viewer`), fail-closed production secret checks, and multi-replica state sync. |
 | **2. Real-Time Intelligence** | `alert_service.py`, `outbox_publisher.py`, `stream.py` | Decoupled async alerting via `AuditWorker`, bounded `ZSET` device/IP fan-out with trusted allowlists, alert burst grouping (`OPEN` window aggregation), transactional outbox (`FOR UPDATE SKIP LOCKED`, `MAX_ATTEMPTS=5`), and shared SSE broadcaster (`/api/v1/stream/events` with `Last-Event-ID` replay). |
 | **3. Explainable AI (SHAP)** | `explainer_service.py`, `explain.py`, `ShapWaterfall.tsx` | Pre-initialized `shap.TreeExplainer` for RF + HistGB, `RobustScaler` anomaly deviations, human-readable reason codes, async pre-computation for `REVIEW`/`BLOCK` (`0006_transaction_explanations`), side-effect-free `POST /api/v1/explain`, and interactive waterfall UI. |
 | **4. Graph Fraud Detection** | `graph_repo.py`, `graph_service.py`, `GraphExplorer.tsx` | Directed `entity_edges` (`0007_entity_graph`), bounded 2-hop BFS ring detection (`TRUSTED_SHARED_IPS` allowlist-aware) fused into `HybridDetectionService`, `/api/v1/graph/entity/...`, `/api/v1/graph/rings`, `/metrics/prometheus`, and radial SVG Graph Explorer. |
 | **5. Investigation Centre** | `case_repo.py`, `cases.py`, `InvestigationCentre.tsx` | `investigation_cases`, `case_alerts`, `case_notes`, and immutable `case_audit_log` (`0008_investigation_cases`), `OPEN → IN_REVIEW → ESCALATED → CLOSED` workflow with `CONFIRMED_FRAUD` / `FALSE_POSITIVE` / `INCONCLUSIVE` dispositions, and one-click **Create Case** from Live Monitor alerts. |
-| **6. MLOps & Monitoring** | `monitor_drift.py`, `models.py`, `ModelAnalytics.tsx` | Population Stability Index (`PSI`) feature drift (`GET /api/v1/models/{version}/drift`), Champion vs. Challenger promotion gate (`GET /api/v1/models/compare`), SHA-256 artifact registry & rollback, and Component 5 feedback counts. |
+| **6. MLOps & Monitoring** | `monitor_drift.py`, `retrain_from_cases.py`, `ModelAnalytics.tsx` | Population Stability Index (`PSI`) feature drift (`GET /api/v1/models/{version}/drift`), Champion vs. Challenger promotion gate (`GET /api/v1/models/compare`), closed-loop retraining (`POST /api/v1/models/retrain`), SHA-256 artifact registry & rollback, and Component 5 feedback counts. |
+| **Enterprise v2 Capabilities** | `enterprise_v2_repo.py`, `webhooks.py`, `RuleAdmin.tsx` | **Shadow Mode** (`POST /api/v1/models/{v}/shadow`, `/shadow/report`), **Dynamic 3DS Step-Up Challenge** (`CHALLENGE` + `/detect/challenges/{id}/verify`), **Rule Backtesting** (`POST /api/v1/rules/simulate` + UI preview), **Dollar-Weighted Metrics & Chargeback Webhooks** (`POST /api/v1/webhooks/chargeback`), and **ATO Signals** (`is_vpn_or_proxy`, `device_age_hours`, `impossible_travel_kmh`). |
 
 ---
 
@@ -27,14 +28,14 @@ React + TypeScript Console (Nginx / Vite)
    │  JWT Bearer Auth + SSE (/api/v1/stream/events)
    ▼
 FastAPI Gateway (backend/src/fraudshield/api/v1/)
-   ├── /detect, /detect/batch, /detect/raw ──► HybridDetectionService (ML + Anomaly + Rules + Graph)
+   ├── /detect, /detect/batch, /detect/raw ──► HybridDetectionService (ML + Anomaly + Rules + Graph + Shadow + 3DS)
    ├── /transactions/{id}/explain, /explain ─► ExplainerService (SHAP TreeExplainer + Anomaly Drivers)
    ├── /graph/entity/..., /graph/rings       ─► GraphService (2-hop BFS on entity_edges)
-   ├── /cases, /cases/{id}/close             ─► CaseRepository (Investigation Centre + Feedback Labels)
-   ├── /models/{v}/drift, /models/compare    ─► MLOps PSI Drift & Challenger Promotion Gate
-   └── /alerts, /rules, /stream/events, /metrics/prometheus
+   ├── /cases, /webhooks/chargeback          ─► CaseRepository & Chargeback Auto-Labeling (Feedback Loop)
+   ├── /models/{v}/drift, /compare, /retrain ► MLOps PSI Drift, Challenger Gate & Closed-Loop Retraining
+   └── /alerts, /rules/simulate, /stream/events, /metrics/prometheus
    │
-   ├──► PostgreSQL / SQLite (Alembic 0001–0008)
+   ├──► PostgreSQL / SQLite (Alembic 0001–0009)
    └──► Redis + AuditWorker + OutboxPublisher (idempotency, velocity, fan-out ZSET, DLQ, async SHAP & Graph)
 ```
 
@@ -115,9 +116,9 @@ All training splits are **strictly chronological (`70% train / 15% val / 15% tes
   - `concurrency=30`: `p50 = 1712.63 ms`, `p95 = 1793.68 ms`, `16.57 req/s`, `0` errors, `0` degraded
 
 ### Automated Test & CI Verification
-- **Backend & ML Suite** (`.venv/bin/pytest -v`): **47 passed, 0 failed** (`48.03s`) covering Components `1`–`6`, Alembic `0001`–`0008`, RBAC, Redis outage degradation, DLQ replay, SSE replay, TreeSHAP, graph rings, investigation cases, PSI drift, and challenger gate.
-- **Frontend Production Build** (`npm --prefix frontend run build`): **`tsc -b && vite build` passed** (`2.11s`).
-- **Frontend Unit Tests** (`cd frontend && ./node_modules/.bin/vitest run`): **8 passed, 0 failed** (`1.38s`).
+- **Backend & ML Suite** (`.venv/bin/pytest -v`): **50 passed, 0 failed** (`58.68s`) covering Components `1`–`6`, Enterprise v2, Alembic `0001`–`0009`, RBAC, Redis outage degradation, DLQ replay, SSE replay, TreeSHAP, graph rings, investigation cases, closed-loop retraining, shadow mode, 3DS challenges, rule backtesting, chargeback webhooks, PSI drift, and challenger gate.
+- **Frontend Production Build** (`npm --prefix frontend run build`): **`tsc -b && vite build` passed** (`2.08s`).
+- **Frontend Unit Tests** (`cd frontend && ./node_modules/.bin/vitest run`): **8 passed, 0 failed** (`1.86s`).
 - **GitHub Actions CI**: [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs backend/ML `pytest` and frontend `build` + `vitest` on every push and PR.
 
 ---
@@ -128,9 +129,9 @@ All training splits are **strictly chronological (`70% train / 15% val / 15% tes
 ├── ml/                  # PCA & non-PCA raw-payment trainers, PSI drift monitor, calibration, evaluation
 ├── artifacts/           # Committed model_card.json, fusion_config.json, baseline_histograms.json (no .joblib binaries)
 ├── backend/
-│   ├── alembic/         # Database migrations (0001_initial_schema -> 0008_investigation_cases)
+│   ├── alembic/         # Database migrations (0001_initial_schema -> 0009_enterprise_v2_signals)
 │   ├── src/fraudshield/ # FastAPI gateway, core/RBAC, schemas, ORM models, repos, services, workers
-│   └── tests/           # Unit & integration tests (47 tests)
+│   └── tests/           # Unit & integration tests (50 tests)
 ├── frontend/            # React + TypeScript + Vite + Tailwind + Recharts SPA (8 Vitest tests)
 ├── simulator/           # Stream producer, sequential ASGI benchmark, concurrent load tester
 └── infrastructure/      # Dockerfiles (auto-trains artifacts if missing), nginx.conf, docker-compose.yml
